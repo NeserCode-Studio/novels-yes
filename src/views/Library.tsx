@@ -8,6 +8,7 @@ import {
   FileUp,
   Folder,
   FolderOpen,
+  ListTree,
   Loader2,
   PenLine,
   Pilcrow,
@@ -366,6 +367,11 @@ export default function Library() {
     setDialog({ kind: "create" });
   }
 
+  function openOutline(workId: string) {
+    setCurrentWorkId(workId);
+    go("outline");
+  }
+
   /** 打开书本设置。 */
   function openWorkSettings(workId: string) {
     const w = works[workId];
@@ -634,6 +640,13 @@ export default function Library() {
             </div>
             <div className="flex flex-wrap gap-2">
               <Button
+                variant="outline"
+                onClick={() => openOutline(focusWork.id)}
+              >
+                <ListTree className="icon-md" />
+                {t("Library.action.outline")}
+              </Button>
+              <Button
                 onClick={() => {
                   setCurrentWorkId(focusWork.id);
                   go("editor");
@@ -672,6 +685,7 @@ export default function Library() {
                     setCurrentWorkId(id);
                     go("editor");
                   }}
+                  onOutline={openOutline}
                   onSettings={openWorkSettings}
                   onArchive={setPendingArchive}
                   onDelete={setPendingWorkDelete}
@@ -708,6 +722,7 @@ export default function Library() {
                   words={wordCounts[work.id] ?? 0}
                   isCurrent={false}
                   onOpen={() => undefined}
+                  onOutline={() => undefined}
                   onSettings={openWorkSettings}
                   onArchive={setPendingArchive}
                   onDelete={setPendingWorkDelete}

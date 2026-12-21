@@ -15,6 +15,7 @@ import {
   ChevronsUpDown,
   FileText,
   GripVertical,
+  Link2,
   Plus,
   Settings2,
   Trash2,
@@ -66,8 +67,10 @@ import {
 import type { OutlineNode } from "@/shared/schema";
 import { createLogger } from "@/lib/logger";
 import { computeIndexByPosition } from "@/lib/outline-move";
+import { markdownSummary } from "@/lib/markdown-preview";
 
 import ChapterMetaDialog from "./ChapterMetaDialog";
+import { ChapterLinkDialog } from "./ChapterLinkDialog";
 import CreateNodeDialog from "./CreateNodeDialog";
 import { useJumpHighlight } from "@/hooks/useJumpHighlight";
 
@@ -77,6 +80,11 @@ const VOLUME_COLLAPSE_KEY = "novels-yes:editor:volume-collapsed";
 type ChapterEmotionStatus = {
   count: number;
   color: string;
+  label: string;
+};
+
+type ChapterLinkStatus = {
+  materials: number;
   label: string;
 };
 
@@ -111,6 +119,8 @@ export interface OutlinePaneProps {
   onDeleteVolume: (volumeId: string) => void;
   /** 时间线在编辑页内变更时递增，用于刷新章节状态指示器。 */
   timelineVersion?: number;
+  /** 章节联动数据变更后通知上层刷新。 */
+  onTimelineChange?: () => void;
 }
 
 /**
@@ -215,6 +225,7 @@ function SortableChapter({
   sessionActive,
   onSelect,
   onEditMeta,
+  onOpenLinks,
   registerEl,
   editMetaLabel,
   dragLabel,
@@ -222,6 +233,8 @@ function SortableChapter({
   wordsLabel,
   statusLabel,
   emotionStatus,
+  linkStatus,
+  linksLabel,
 }: {
   node: OutlineNode;
   index: number;
@@ -238,6 +251,7 @@ function SortableChapter({
   sessionActive: boolean;
   onSelect: () => void;
   onEditMeta: () => void;
+  onOpenLinks: () => void;
   /** 登记 DOM 节点：落点靠实时几何计算，必须能拿到元素。 */
   registerEl: (el: HTMLElement | null) => void;
   editMetaLabel: string;
@@ -246,6 +260,8 @@ function SortableChapter({
   wordsLabel: string;
   statusLabel: string;
   emotionStatus: ChapterEmotionStatus | null;
+  linkStatus: ChapterLinkStatus | null;
+  linksLabel: string;
 }) {
   const {
     attributes,
@@ -333,10 +349,30 @@ function SortableChapter({
           <span className="text-muted-foreground/60 shrink-0 text-[10px] tabular-nums">
             {wordsLabel}
           </span>
+          <button
+            type="button"
+            className={[
+              "hover:bg-accent focus-visible:ring-ring flex h-4 min-w-4 shrink-0 items-center justify-center gap-0.5 rounded px-0.5 transition-colors outline-none focus-visible:ring-2",
+              linkStatus ? "text-primary" : "text-muted-foreground/45",
+            ].join(" ")}
+            aria-label={linksLabel}
+            title={linkStatus?.label ?? linksLabel}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenLinks();
+            }}
+          >
+            <Link2 className="size-3" />
+            {linkStatus && linkStatus.materials > 0 ? (
+              <span className="text-[8px] leading-none font-medium tabular-nums">
+                {linkStatus.materials > 9 ? "9+" : linkStatus.materials}
+              </span>
+            ) : null}
+          </button>
         </div>
         {node.synopsis ? (
           <span className="text-muted-foreground/70 line-clamp-1 text-[11px]">
-            {node.synopsis}
+            {markdownSummary(node.synopsis)}
           </span>
         ) : null}
         {metaLabel ? (
@@ -648,6 +684,7 @@ export default function OutlinePane({
   onUpdateNode,
   onDeleteVolume,
   timelineVersion = 0,
+  onTimelineChange,
 }: OutlinePaneProps) {
   const { t } = useI18n();
   const { theme } = useThemeContext();
@@ -697,6 +734,7 @@ export default function OutlinePane({
   >(undefined);
   /** 章节详情对话框的目标节点。 */
   const [metaTarget, setMetaTarget] = useState<OutlineNode | null>(null);
+  const [linkTarget, setLinkTarget] = useState<OutlineNode | null>(null);
   const [emotionData, setEmotionData] = useState<{
     workId: string;
     timeline: WorkTimeline;
@@ -801,6 +839,48 @@ export default function OutlinePane({
 
     return indicators;
   }, [currentWorkId, emotionData, t, theme]);
+  const linkIndicators = useMemo(() => {
+    const indicators = new Map<string, ChapterLinkStatus>();
+    if (!emotionData || emotionData.workId !== currentWorkId) {
+      return indicators;
+    }
+
+    const emotionCounts = new Map<string, number>();
+    const materialCounts = new Map<string, number>();
+    for (const point of emotionData.timeline.emotionPoints) {
+      emotionCounts.set(
+        point.chapterId,
+        (emotionCounts.get(point.chapterId) ?? 0) + 1
+      );
+    }
+    for (const link of emotionData.timeline.eventChapterLinks) {
+      materialCounts.set(
+        link.chapterId,
+        (materialCounts.get(link.chapterId) ?? 0) + 1
+      );
+    }
+    for (const link of emotionData.timeline.entryChapterLinks) {
+      materialCounts.set(
+        link.chapterId,
+        (materialCounts.get(link.chapterId) ?? 0) + 1
+      );
+    }
+
+    for (const chapterId of new Set([
+      ...emotionCounts.keys(),
+      ...materialCounts.keys(),
+    ])) {
+      const emotions = emotionCounts.get(chapterId) ?? 0;
+      const materials = materialCounts.get(chapterId) ?? 0;
+      indicators.set(chapterId, {
+        materials,
+        label: t("Editor.links.treeStatus")
+          .replace("{emotions}", String(emotions))
+          .replace("{materials}", String(materials)),
+      });
+    }
+    return indicators;
+  }, [currentWorkId, emotionData, t]);
   /** 当前阅读章；卷收起时用它的标题组成跳转 HoverCard。 */
   const selectedChapter = useMemo(() => {
     if (!readingChapterId) return null;
@@ -1117,14 +1197,17 @@ export default function OutlinePane({
               sessionActive={Boolean(activeId)}
               onSelect={() => onSelectChapter(node.id)}
               onEditMeta={() => setMetaTarget(node)}
+              onOpenLinks={() => setLinkTarget(node)}
               registerEl={(el) => {
                 if (el) nodeEls.current.set(node.id, el);
                 else nodeEls.current.delete(node.id);
               }}
               editMetaLabel={t("Editor.node.editMeta")}
+              linksLabel={t("Editor.links.open")}
               dragLabel={t("Editor.node.dragHint")}
               statusLabel={t(`Editor.node.status.${node.status}`)}
               emotionStatus={emotionIndicators.get(node.id) ?? null}
+              linkStatus={linkIndicators.get(node.id) ?? null}
               wordsLabel={
                 chapterMetas[node.id]
                   ? `${chapterMetas[node.id].words} ${t("Editor.chapter.words")}`
@@ -1186,6 +1269,23 @@ export default function OutlinePane({
           if (!o) setMetaTarget(null);
         }}
         onSave={onUpdateNode}
+      />
+      <ChapterLinkDialog
+        open={linkTarget !== null}
+        root={root}
+        workId={currentWorkId}
+        chapterId={linkTarget?.id ?? null}
+        onOpenChange={(open) => {
+          if (!open) setLinkTarget(null);
+        }}
+        onChanged={(timeline) => {
+          setEmotionData((current) =>
+            current && current.workId === currentWorkId
+              ? { ...current, timeline }
+              : current
+          );
+          onTimelineChange?.();
+        }}
       />
       {/* 标题栏 */}
       <div className="flex items-center justify-between gap-2 px-3 py-2">

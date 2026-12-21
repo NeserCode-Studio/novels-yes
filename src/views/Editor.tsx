@@ -72,6 +72,7 @@ import NewChapterDialog from "@/components/novel/editor/NewChapterDialog";
 import OutlinePane from "@/components/novel/editor/OutlinePane";
 import { ChapterEmotionSection } from "@/components/novel/editor/ChapterEmotionSection";
 import SubtreePreview from "@/components/novel/SubtreePreview";
+import { PlanningMarkdown } from "@/components/novel/PlanningMarkdown";
 
 import { useI18n, useToast, useTrashCount } from "@/composables";
 import { useLibrary } from "@/contexts/library";
@@ -915,6 +916,9 @@ export default function Editor() {
                   onUpdateNode={updateOutlineMeta}
                   onDeleteVolume={(id) => setPendingVolumeDelete(id)}
                   timelineVersion={timelineVersion}
+                  onTimelineChange={() =>
+                    setTimelineVersion((current) => current + 1)
+                  }
                 />
               </div>
             </ResizablePanel>
@@ -1103,15 +1107,18 @@ export default function Editor() {
                             )}
                           </span>
                         </div>
-                        {currentChapterNode.synopsis ? (
-                          <p className="text-muted-foreground text-xs leading-relaxed">
-                            {currentChapterNode.synopsis}
-                          </p>
+                        {currentChapterNode.synopsis.trim() &&
+                        !currentChapterNode.plotSummary.includes(
+                          currentChapterNode.synopsis.trim()
+                        ) ? (
+                          <PlanningMarkdown
+                            text={currentChapterNode.synopsis}
+                          />
                         ) : null}
-                        {currentChapterNode.plotSummary ? (
-                          <p className="text-muted-foreground/80 max-h-40 overflow-y-auto text-xs leading-relaxed">
-                            {currentChapterNode.plotSummary}
-                          </p>
+                        {currentChapterNode.plotSummary.trim() ? (
+                          <PlanningMarkdown
+                            text={currentChapterNode.plotSummary}
+                          />
                         ) : null}
                         {!currentChapterNode.synopsis &&
                         !currentChapterNode.plotSummary ? (

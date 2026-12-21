@@ -212,6 +212,75 @@ const PROMPT_DEFINITIONS: McpPromptDefinition[] = [
     ],
   },
   {
+    name: "novels_volume_plan",
+    title: "Plan volume",
+    description:
+      "Plan one volume with its child chapters, linked materials and preface.",
+    arguments: [
+      {
+        name: "work_id",
+        description: "Work UUID.",
+        required: true,
+      },
+      {
+        name: "node_id",
+        description: "Volume node UUID.",
+        required: true,
+      },
+      {
+        name: "direction",
+        description: "Optional author direction for this volume.",
+        required: false,
+      },
+    ],
+  },
+  {
+    name: "novels_chapter_outline_plan",
+    title: "Plan chapter outline",
+    description:
+      "Plan one chapter using its linked emotion points, events and Codex entries.",
+    arguments: [
+      {
+        name: "work_id",
+        description: "Work UUID.",
+        required: true,
+      },
+      {
+        name: "node_id",
+        description: "Chapter node UUID.",
+        required: true,
+      },
+      {
+        name: "direction",
+        description: "Optional author direction for this chapter.",
+        required: false,
+      },
+    ],
+  },
+  {
+    name: "novels_scene_plan",
+    title: "Plan scene",
+    description:
+      "Plan one scene using its parent chapter context and linked materials.",
+    arguments: [
+      {
+        name: "work_id",
+        description: "Work UUID.",
+        required: true,
+      },
+      {
+        name: "node_id",
+        description: "Scene node UUID.",
+        required: true,
+      },
+      {
+        name: "direction",
+        description: "Optional author direction for this scene.",
+        required: false,
+      },
+    ],
+  },
+  {
     name: "novels_consistency_audit",
     title: "Audit consistency",
     description:

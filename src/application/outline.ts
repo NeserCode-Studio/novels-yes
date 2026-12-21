@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { AppError } from "./errors";
 import { requireRoot, requireWorkId } from "./helpers";
+import { OUTLINE_NODE_COMMANDS } from "./outline-nodes";
 import { defineAppCommand } from "./types";
 import {
   addNode,
@@ -11,6 +12,7 @@ import {
   removeNode,
   updateNode,
 } from "@/services/outline";
+import { saveOutlineNodeFields } from "@/services/outline-actions";
 import {
   createChapter as createChapterFile,
   deleteChapter,
@@ -190,7 +192,7 @@ const nodeUpdate = defineAppCommand({
   id: "novels_node_update",
   title: "Update outline node",
   description:
-    "Update a node title, status, synopsis, plot summary, preface or collapsed state. expected_updated_at rejects stale writes.",
+    "Compatibility update for an outline node. Prefer the volume, chapter outline or scene update tool; fields are checked against the node type and expected_updated_at rejects stale writes.",
   input: z
     .object({
       work_id: z.string().uuid().optional(),
@@ -240,19 +242,59 @@ const nodeUpdate = defineAppCommand({
         { current_updated_at: node.updatedAt }
       );
     }
+    const allowedFields: Record<
+      OutlineNode["type"],
+      ReadonlySet<keyof typeof input>
+    > = {
+      volume: new Set(["title", "preface", "collapsed"]),
+      chapter: new Set(["title", "status", "synopsis", "plot_summary"]),
+      scene: new Set(["title", "synopsis", "plot_summary", "collapsed"]),
+    };
+    const updateFields = [
+      "title",
+      "status",
+      "synopsis",
+      "plot_summary",
+      "preface",
+      "collapsed",
+    ].filter((field) => input[field as keyof typeof input] !== undefined);
+    const invalidFields = updateFields.filter(
+      (field) => !allowedFields[node.type].has(field as keyof typeof input)
+    );
+    if (invalidFields.length) {
+      throw new AppError(
+        "invalid_argument",
+        "One or more fields are not valid for this outline node type.",
+        { node_type: node.type, fields: invalidFields }
+      );
+    }
+    const next =
+      node.type === "chapter"
+        ? await saveOutlineNodeFields(root, workId, node, {
+            ...(input.title !== undefined ? { title: input.title } : {}),
+            ...(input.status !== undefined ? { status: input.status } : {}),
+            ...(input.synopsis !== undefined
+              ? { synopsis: input.synopsis }
+              : {}),
+            ...(input.plot_summary !== undefined
+              ? { plotSummary: input.plot_summary }
+              : {}),
+          })
+        : await updateNode(root, workId, input.node_id, {
+            ...(input.title !== undefined ? { title: input.title } : {}),
+            ...(input.synopsis !== undefined
+              ? { synopsis: input.synopsis }
+              : {}),
+            ...(input.plot_summary !== undefined
+              ? { plotSummary: input.plot_summary }
+              : {}),
+            ...(input.preface !== undefined ? { preface: input.preface } : {}),
+            ...(input.collapsed !== undefined
+              ? { collapsed: input.collapsed }
+              : {}),
+          });
     return {
-      outline: await updateNode(root, workId, input.node_id, {
-        ...(input.title !== undefined ? { title: input.title } : {}),
-        ...(input.status !== undefined ? { status: input.status } : {}),
-        ...(input.synopsis !== undefined ? { synopsis: input.synopsis } : {}),
-        ...(input.plot_summary !== undefined
-          ? { plotSummary: input.plot_summary }
-          : {}),
-        ...(input.preface !== undefined ? { preface: input.preface } : {}),
-        ...(input.collapsed !== undefined
-          ? { collapsed: input.collapsed }
-          : {}),
-      }),
+      outline: next,
     };
   },
 });
@@ -425,6 +467,7 @@ export const OUTLINE_COMMANDS = [
   volumeCreate,
   chapterCreate,
   sceneCreate,
+  ...OUTLINE_NODE_COMMANDS,
   nodeUpdate,
   nodeMove,
   nodeDelete,

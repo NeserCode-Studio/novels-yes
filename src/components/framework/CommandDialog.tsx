@@ -2,6 +2,7 @@ import * as React from "react";
 import {
   BookOpen,
   Home,
+  ListTree,
   RefreshCcw,
   Search,
   Settings,
@@ -138,6 +139,12 @@ export default function CommandMenu() {
       icon: BookOpen,
       label: t("Library.title"),
       keywords: ["library", "works", "作品库", "作品", "书架"],
+    },
+    {
+      value: "navigate::/outline",
+      icon: ListTree,
+      label: t("Outline.page.title"),
+      keywords: ["outline", "skeleton", "大纲", "骨架", "卷章"],
     },
     {
       value: "settings::open",

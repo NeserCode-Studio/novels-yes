@@ -11,6 +11,7 @@ import {
   BookOpen,
   Home,
   Library,
+  ListTree,
   PenLine,
   Server,
   Settings2,
@@ -48,7 +49,7 @@ interface MenuPosition {
 }
 
 const MENU_WIDTH = 208;
-const MENU_HEIGHT = 322;
+const MENU_HEIGHT = 362;
 
 function clampPosition(x: number, y: number): MenuPosition {
   const margin = 8;
@@ -162,6 +163,16 @@ export function AppNavigationContextMenu({
               >
                 <Library />
                 {t("Navigation.context.library")}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={itemClass}
+                disabled={currentPage === "outline"}
+                onClick={() => navigate("outline")}
+              >
+                <ListTree />
+                {t("Navigation.context.outline")}
               </button>
               <button
                 type="button"

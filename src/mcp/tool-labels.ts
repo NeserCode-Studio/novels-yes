@@ -24,8 +24,14 @@ const ZH_TOOL_LABELS: Record<string, string> = {
   novels_work_reparagraph: "重排作品段落",
   novels_outline_get: "读取作品目录",
   novels_volume_create: "新建卷",
+  novels_volume_get: "读取卷节点",
+  novels_volume_update: "更新卷节点",
   novels_chapter_create: "新建章节",
+  novels_chapter_outline_get: "读取章纲节点",
+  novels_chapter_outline_update: "更新章纲节点",
   novels_scene_create: "新建场景",
+  novels_scene_get: "读取场景节点",
+  novels_scene_update: "更新场景节点",
   novels_node_update: "更新目录节点",
   novels_node_move: "移动目录节点",
   novels_node_delete: "删除目录节点",
@@ -84,6 +90,28 @@ const ZH_TOOL_LABELS: Record<string, string> = {
   novels_open_chapter: "打开章节",
 };
 
+const ZH_PROMPT_LABELS: Record<string, string> = {
+  novels_continue_chapter: "展开续写提示",
+  novels_review_chapter: "展开审稿提示",
+  novels_outline_plan: "展开大纲规划提示",
+  novels_volume_plan: "展开卷规划提示",
+  novels_chapter_outline_plan: "展开章纲规划提示",
+  novels_scene_plan: "展开场景规划提示",
+  novels_consistency_audit: "展开一致性审查提示",
+  novels_import_normalize: "展开导入整理提示",
+};
+
+const EN_PROMPT_LABELS: Record<string, string> = {
+  novels_continue_chapter: "Expand chapter continuation prompt",
+  novels_review_chapter: "Expand chapter review prompt",
+  novels_outline_plan: "Expand outline planning prompt",
+  novels_volume_plan: "Expand volume planning prompt",
+  novels_chapter_outline_plan: "Expand chapter outline prompt",
+  novels_scene_plan: "Expand scene planning prompt",
+  novels_consistency_audit: "Expand consistency audit prompt",
+  novels_import_normalize: "Expand import normalization prompt",
+};
+
 export function mcpToolLabel(toolName: string, language: string): string {
   if (toolName.startsWith("resource:")) {
     return language.startsWith("zh")
@@ -91,7 +119,10 @@ export function mcpToolLabel(toolName: string, language: string): string {
       : "Read workspace resource";
   }
   if (toolName.startsWith("prompt:")) {
-    return language.startsWith("zh") ? "展开写作提示" : "Expand writing prompt";
+    const promptName = toolName.slice("prompt:".length);
+    return language.startsWith("zh")
+      ? (ZH_PROMPT_LABELS[promptName] ?? "展开写作提示")
+      : (EN_PROMPT_LABELS[promptName] ?? "Expand writing prompt");
   }
   if (language.startsWith("zh")) {
     return (

@@ -29,7 +29,9 @@ import {
 } from "@/services/timeline";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/framework/Tooltip";
+import { ChapterLinkDialog } from "@/components/novel/editor/ChapterLinkDialog";
 import { CodexEntryCreateDialog } from "@/components/novel/codex/CodexEntryCreateDialog";
+import { TypeGlyph } from "@/components/novel/codex/TypeGlyph";
 import { EmotionPointDialog } from "@/components/novel/codex/timeline/EmotionPointDialog";
 import type {
   TimelineChapter,
@@ -64,6 +66,7 @@ export function ChapterEmotionSection({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingPointId, setEditingPointId] = useState<string | null>(null);
   const [createEventOpen, setCreateEventOpen] = useState(false);
+  const [linkDialogOpen, setLinkDialogOpen] = useState(false);
 
   useEffect(() => {
     if (!root || !workId) {
@@ -101,6 +104,7 @@ export function ChapterEmotionSection({
     setDialogOpen(false);
     setEditingPointId(null);
     setCreateEventOpen(false);
+    setLinkDialogOpen(false);
   }, [chapterId, workId]);
 
   const chapters = useMemo<TimelineChapter[]>(() => {
@@ -172,6 +176,21 @@ export function ChapterEmotionSection({
   const editingPoint =
     timeline?.emotionPoints.find((point) => point.id === editingPointId) ??
     null;
+  const linkedMaterials = useMemo(() => {
+    if (!timeline || !chapterId) return [];
+    const ids = new Set(
+      timeline.entryChapterLinks
+        .filter((link) => link.chapterId === chapterId)
+        .map((link) => link.entryId)
+    );
+    return entries.filter(
+      (entry) => entry.typeId !== "event" && ids.has(entry.id)
+    );
+  }, [chapterId, entries, timeline]);
+  const codexTypeById = useMemo(
+    () => new Map(typeConfigs.map((type) => [type.id, type] as const)),
+    [typeConfigs]
+  );
   const canEdit = Boolean(
     root && workId && chapterId && timeline && config?.types.length
   );
@@ -218,6 +237,7 @@ export function ChapterEmotionSection({
       setTimeline(
         await addEventChapterLinks(root, workId, entry.id, [chapterId])
       );
+      onTimelineChange?.();
       toast.success("Codex.timeline.eventCreated");
     } catch {
       toast.warning("Codex.timeline.eventCreatedUnplaced");
@@ -484,6 +504,98 @@ export function ChapterEmotionSection({
         ) : null}
       </section>
 
+      <section className="flex min-w-0 flex-col gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <h2 className="row-label min-w-0 flex-1">
+            <Link2 className="icon-sm shrink-0" />
+            <span className="truncate">{t("Editor.links.materials")}</span>
+          </h2>
+          <span className="text-muted-foreground shrink-0 text-[10px] tabular-nums">
+            {linkedMaterials.length}
+          </span>
+          <Tooltip content={t("Editor.links.manage")}>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="size-7 shrink-0 p-0"
+              aria-label={t("Editor.links.manage")}
+              disabled={!chapterId || !timeline}
+              onClick={() => setLinkDialogOpen(true)}
+            >
+              <Link2 className="icon-sm" />
+            </Button>
+          </Tooltip>
+        </div>
+
+        {linkedMaterials.length ? (
+          <ul className="divide-border/60 border-border/60 divide-y rounded-md border">
+            {linkedMaterials.map((entry) => {
+              const type = codexTypeById.get(entry.typeId);
+              const typeLabel =
+                type?.label.trim() ||
+                (type?.labelKey ? t(type.labelKey) : type?.id) ||
+                entry.typeId;
+              return (
+                <li key={entry.id} className="min-w-0 px-2.5 py-2">
+                  <button
+                    type="button"
+                    className="hover:bg-accent/35 flex w-full min-w-0 items-start gap-2 rounded-sm text-left"
+                    onClick={() => setLinkDialogOpen(true)}
+                  >
+                    <span
+                      className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded"
+                      style={{
+                        color: type
+                          ? theme === "dark"
+                            ? type.color.dark
+                            : type.color.light
+                          : "var(--muted-foreground)",
+                        backgroundColor: "var(--muted)",
+                      }}
+                    >
+                      <TypeGlyph icon={type?.icon} className="size-3" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="min-w-0 flex-1 truncate text-xs font-medium">
+                          {entry.name}
+                        </span>
+                        <span className="text-muted-foreground max-w-[45%] shrink-0 truncate text-[10px]">
+                          {typeLabel}
+                        </span>
+                      </span>
+                      {entry.summary ? (
+                        <span className="text-muted-foreground mt-1 line-clamp-2 block text-[10px] leading-relaxed break-words">
+                          {entry.summary}
+                        </span>
+                      ) : null}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : timeline ? (
+          <div className="border-border/60 rounded-md border border-dashed px-2.5 py-3">
+            <p className="text-muted-foreground text-[11px] leading-relaxed">
+              {t("Editor.links.noMaterials")}
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="mt-2 h-7 w-full gap-1 px-2 text-[11px]"
+              disabled={!chapterId}
+              onClick={() => setLinkDialogOpen(true)}
+            >
+              <Link2 className="size-3.5" />
+              {t("Editor.links.manage")}
+            </Button>
+          </div>
+        ) : null}
+      </section>
+
       <EmotionPointDialog
         open={dialogOpen}
         onOpenChange={changeDialogOpen}
@@ -505,6 +617,18 @@ export function ChapterEmotionSection({
         description={t("Editor.side.createEventHint")}
         onCreated={(entry) => {
           void linkCreatedEvent(entry);
+        }}
+      />
+
+      <ChapterLinkDialog
+        open={linkDialogOpen}
+        root={root}
+        workId={workId}
+        chapterId={chapterId}
+        onOpenChange={setLinkDialogOpen}
+        onChanged={(nextTimeline) => {
+          setTimeline(nextTimeline);
+          onTimelineChange?.();
         }}
       />
     </>

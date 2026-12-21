@@ -11,6 +11,7 @@ import {
   emotionPointSchema,
   emotionTypeConfigSchema,
   emptyWorkTimeline,
+  entryChapterLinkSchema,
   eventChapterLinkSchema,
   workTimelineSchema,
   type EmotionPoint,
@@ -231,6 +232,53 @@ export async function removeEventChapterLink(
     ...current,
     eventChapterLinks: current.eventChapterLinks.filter(
       (link) => link.eventId !== eventId || link.chapterId !== chapterId
+    ),
+  }));
+}
+
+export async function addEntryChapterLinks(
+  root: string,
+  workId: string,
+  entryId: string,
+  chapterIds: string[]
+): Promise<WorkTimeline> {
+  const links = [
+    ...new Set(
+      chapterIds.filter(Boolean).map((chapterId) => `${entryId}:${chapterId}`)
+    ),
+  ].map((key) => {
+    const [nextEntryId, chapterId] = key.split(":");
+    return entryChapterLinkSchema.parse({ entryId: nextEntryId, chapterId });
+  });
+
+  return updateWorkTimeline(root, workId, (current) => {
+    const existing = new Set(
+      current.entryChapterLinks.map(
+        (link) => `${link.entryId}:${link.chapterId}`
+      )
+    );
+    return {
+      ...current,
+      entryChapterLinks: [
+        ...current.entryChapterLinks,
+        ...links.filter(
+          (link) => !existing.has(`${link.entryId}:${link.chapterId}`)
+        ),
+      ],
+    };
+  });
+}
+
+export async function removeEntryChapterLink(
+  root: string,
+  workId: string,
+  entryId: string,
+  chapterId: string
+): Promise<WorkTimeline> {
+  return updateWorkTimeline(root, workId, (current) => ({
+    ...current,
+    entryChapterLinks: current.entryChapterLinks.filter(
+      (link) => link.entryId !== entryId || link.chapterId !== chapterId
     ),
   }));
 }

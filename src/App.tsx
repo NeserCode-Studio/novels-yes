@@ -66,6 +66,7 @@ const log = createLogger("App");
 
 const Home = lazy(() => import("@/views/Home"));
 const Library = lazy(() => import("@/views/Library"));
+const OutlineDesigner = lazy(() => import("@/views/OutlineDesigner"));
 const Editor = lazy(() => import("@/views/Editor"));
 const CodexLibrary = lazy(() => import("@/views/CodexLibrary"));
 const Mcp = lazy(() => import("@/views/Mcp"));
@@ -262,6 +263,14 @@ function App() {
                                                 <Route
                                                   path="/library"
                                                   element={<Library />}
+                                                />
+                                                <Route
+                                                  path="/outline"
+                                                  element={
+                                                    <div className="h-full w-full">
+                                                      <OutlineDesigner />
+                                                    </div>
+                                                  }
                                                 />
                                                 <Route
                                                   path="/codex"

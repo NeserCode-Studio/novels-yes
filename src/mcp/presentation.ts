@@ -76,11 +76,17 @@ function pageForTool(toolName: string): AppPage | null {
   if (toolName === "novels_open_chapter") return "editor";
   if (toolName.startsWith("novels_codex_")) return "codex";
   if (
-    toolName.startsWith("novels_chapter_") ||
     toolName.startsWith("novels_outline_") ||
     toolName.startsWith("novels_volume_") ||
     toolName.startsWith("novels_scene_") ||
     toolName.startsWith("novels_node_") ||
+    toolName === "novels_chapter_create" ||
+    toolName.startsWith("novels_chapter_outline_")
+  ) {
+    return "outline";
+  }
+  if (
+    toolName.startsWith("novels_chapter_") ||
     toolName.startsWith("novels_draft_")
   ) {
     return "editor";
@@ -226,13 +232,14 @@ export function describeMcpPrompt(
   promptName: string,
   argumentsValue: Record<string, unknown>
 ): McpOperationPresentation {
+  const nodeId = argumentString(argumentsValue, "node_id");
   return {
     toolName: `prompt:${promptName}`,
     operationKey: "Mcp.task.operation.prompt",
-    page: "editor",
+    page: nodeId ? "outline" : "editor",
     interruptible: true,
     workId: argumentString(argumentsValue, "work_id"),
-    chapterId: argumentString(argumentsValue, "chapter_id"),
+    chapterId: argumentString(argumentsValue, "chapter_id") ?? nodeId,
   };
 }
 

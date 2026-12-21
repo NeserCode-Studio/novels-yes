@@ -42,6 +42,14 @@ The token belongs to one workspace. Switching, migrating or deleting the
 workspace ends the current MCP session. Reopening the new workspace requires
 the configuration and token shown in its own title-bar MCP menu.
 
+The application stores each workspace token under its user configuration
+directory and reuses it on ordinary restarts. Only the explicit **Regenerate
+token** action rotates it. For this local project connection, the configured
+token is also kept in the ignored root `.env`; `.mcp.json` is ignored as local
+client configuration. If you regenerate the token, update both local files
+from the connection dialog. Keep both files on this machine and do not commit
+them.
+
 ## Protocol Compatibility
 
 The server supports both `2026-07-28` and `2025-11-25`. Modern clients use
@@ -152,9 +160,24 @@ novels://trash
 novels://settings
 ```
 
-Available prompts cover chapter continuation, review, outline planning,
-consistency auditing and import normalization. Prompts expand read-only
-context; they do not perform hidden writes.
+Outline work is split by node type so a client cannot update a chapter through
+the volume contract or a scene through the chapter contract:
+
+| Node type | Read context                 | Apply changes                   | Plan prompt                   |
+| --------- | ---------------------------- | ------------------------------- | ----------------------------- |
+| Volume    | `novels_volume_get`          | `novels_volume_update`          | `novels_volume_plan`          |
+| Chapter   | `novels_chapter_outline_get` | `novels_chapter_outline_update` | `novels_chapter_outline_plan` |
+| Scene     | `novels_scene_get`           | `novels_scene_update`           | `novels_scene_plan`           |
+
+The node-specific read tools return the node, ancestor path, children and
+siblings. Chapter and scene context also includes linked emotion points, events
+and Codex entries. The plan prompts expand that context read-only; proposed
+changes are written only after the client calls the matching update or create
+tool.
+
+Available prompts also cover chapter continuation, review, whole-outline
+planning, consistency auditing and import normalization. Prompts expand
+read-only context; they do not perform hidden writes.
 
 ## Security
 

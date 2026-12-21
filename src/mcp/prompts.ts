@@ -5,6 +5,8 @@ import { getAppCommand } from "@/application/registry";
 import type { AppCommandContext } from "@/application/types";
 import { MCP_MAX_RESULT_CHARS } from "./contracts";
 import { describeImportPreview } from "@/application/import-export";
+import { OUTLINE_NODE_TOOL_PROFILES } from "@/shared/outline-tools";
+import type { OutlineNode } from "@/shared/schema";
 
 export interface McpPromptContent {
   description: string;
@@ -50,6 +52,61 @@ const chapterPromptArguments = z
     chapter_id: z.string().uuid(),
   })
   .strict();
+
+const outlineNodePromptArguments = z
+  .object({
+    work_id: z.string().uuid(),
+    node_id: z.string().uuid(),
+    direction: z.string().max(10_000).optional(),
+  })
+  .strict();
+
+const OUTLINE_NODE_PROMPT_RULES: Record<OutlineNode["type"], string[]> = {
+  volume: [
+    "Design the volume's purpose, emotional progression and chapter sequence.",
+    "Use child chapter titles and summaries; read a child chapter with its outline tool when its linked materials matter.",
+    "Write preface text with the volume update tool; create proposed child chapters with the chapter create tool.",
+    "Do not invent chapter body prose.",
+  ],
+  chapter: [
+    "Design the chapter's synopsis, plot summary and revision status.",
+    "Treat linked emotion points, events and Codex entries as explicit constraints, not decoration.",
+    "Keep the plan concrete enough to draft from, but do not write chapter body prose.",
+    "Apply approved text with the chapter outline update tool.",
+  ],
+  scene: [
+    "Design a scene beat inside its parent chapter or scene.",
+    "Use the parent chapter's linked emotion points, events and Codex entries to ground the beat.",
+    "Keep the scene structural: goal, conflict, turn and emotional movement.",
+    "Apply approved text with the scene update tool and do not create chapter files.",
+  ],
+};
+
+async function outlineNodePrompt(
+  type: OutlineNode["type"],
+  rawArguments: Record<string, unknown>,
+  context: AppCommandContext
+): Promise<McpPromptContent> {
+  const args = outlineNodePromptArguments.parse(rawArguments);
+  const profile = OUTLINE_NODE_TOOL_PROFILES[type];
+  const nodeContext = await executeRead(
+    profile.readTool,
+    { work_id: args.work_id, node_id: args.node_id },
+    context
+  );
+  return prompt(
+    `Plan a ${type} outline node from its current context and linked materials.`,
+    [
+      `You are helping an author plan one ${type} node in a Chinese novel.`,
+      ...OUTLINE_NODE_PROMPT_RULES[type],
+      args.direction
+        ? `Author direction: ${args.direction}`
+        : "No extra author direction was supplied.",
+      `Current node context: ${JSON.stringify(nodeContext)}`,
+      "Return a proposed plan first. Do not claim that changes were written until the matching MCP update or create tool succeeds.",
+    ].join("\n\n")
+  );
+}
 
 export async function getMcpPrompt(
   promptName: string,
@@ -143,6 +200,18 @@ export async function getMcpPrompt(
         "Propose a concrete structure. Do not claim that changes were written.",
       ].join("\n\n")
     );
+  }
+
+  if (promptName === "novels_volume_plan") {
+    return outlineNodePrompt("volume", rawArguments, context);
+  }
+
+  if (promptName === "novels_chapter_outline_plan") {
+    return outlineNodePrompt("chapter", rawArguments, context);
+  }
+
+  if (promptName === "novels_scene_plan") {
+    return outlineNodePrompt("scene", rawArguments, context);
   }
 
   if (promptName === "novels_consistency_audit") {

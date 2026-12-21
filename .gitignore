@@ -39,3 +39,17 @@ vite.config.js
 vite.config.d.ts
 vite.config.js.map
 vite.config.d.ts.map
+
+# Oh Story writing skill deployment
+.codex/
+.story-deployed
+拆文库/
+
+# Local MCP connection credentials
+.env
+.mcp.json
+
+# The top-level book folder name is 12 UTF-8 bytes.
+/????????????/
+/.story/
+/.active-book

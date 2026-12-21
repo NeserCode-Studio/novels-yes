@@ -398,8 +398,12 @@ export function StoryTimelinePanel({ onOpenEntry }: StoryTimelinePanelProps) {
         !chapterIds.has(point.chapterId) ||
         (point.eventId !== undefined && !eventIds.has(point.eventId))
     ).length;
-    return brokenLinks + brokenPoints;
-  }, [chapters, data, eventViews]);
+    const brokenEntryLinks = data.timeline.entryChapterLinks.filter(
+      (link) =>
+        !chapterIds.has(link.chapterId) || !entriesById.has(link.entryId)
+    ).length;
+    return brokenLinks + brokenPoints + brokenEntryLinks;
+  }, [chapters, data, entriesById, eventViews]);
 
   const selectedEvent =
     searchedEvents.find((event) => event.entry.id === selectedEventId) ??

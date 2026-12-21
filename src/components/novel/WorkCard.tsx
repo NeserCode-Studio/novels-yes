@@ -4,6 +4,7 @@ import {
   BookOpen,
   Clock3,
   FileText,
+  ListTree,
   MoreHorizontal,
   Settings2,
   Tag,
@@ -26,6 +27,7 @@ export interface WorkCardProps {
   /** 是否为当前正在写的作品。 */
   isCurrent: boolean;
   onOpen: (workId: string) => void;
+  onOutline: (workId: string) => void;
   onSettings: (workId: string) => void;
   onArchive: (workId: string) => void;
   onUnarchive: (workId: string) => void;
@@ -52,6 +54,7 @@ export default function WorkCard({
   words,
   isCurrent,
   onOpen,
+  onOutline,
   onSettings,
   onArchive,
   onUnarchive,
@@ -122,17 +125,32 @@ export default function WorkCard({
             </span>
           </Button>
         ) : (
-          <Button
-            size="sm"
-            variant="secondary"
-            className="h-7 px-2"
-            onClick={() => onOpen(work.id)}
-          >
-            <BookOpen className="icon-sm" />
-            <span className="hidden md:inline">
-              {t("Library.action.continue")}
-            </span>
-          </Button>
+          <>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 px-2"
+              onClick={() => onOutline(work.id)}
+              title={t("Library.action.outline")}
+              aria-label={t("Library.action.outline")}
+            >
+              <ListTree className="icon-sm" />
+              <span className="hidden md:inline">
+                {t("Library.action.outline")}
+              </span>
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="h-7 px-2"
+              onClick={() => onOpen(work.id)}
+            >
+              <BookOpen className="icon-sm" />
+              <span className="hidden md:inline">
+                {t("Library.action.continue")}
+              </span>
+            </Button>
+          </>
         )}
 
         <DropdownMenu>

@@ -57,6 +57,13 @@ export const eventChapterLinkSchema = z.object({
 
 export type EventChapterLink = z.infer<typeof eventChapterLinkSchema>;
 
+export const entryChapterLinkSchema = z.object({
+  entryId: z.string().uuid(),
+  chapterId: z.string().uuid(),
+});
+
+export type EntryChapterLink = z.infer<typeof entryChapterLinkSchema>;
+
 export const emotionPointSchema = z.object({
   id: z.string().uuid(),
   chapterId: z.string().uuid(),
@@ -75,6 +82,7 @@ export const workTimelineSchema = z
   .object({
     version: z.literal(1).default(1),
     eventChapterLinks: z.array(eventChapterLinkSchema).default([]),
+    entryChapterLinks: z.array(entryChapterLinkSchema).default([]),
     emotionPoints: z.array(emotionPointSchema).default([]),
   })
   .superRefine((timeline, context) => {
@@ -89,6 +97,19 @@ export const workTimelineSchema = z
         });
       }
       linkKeys.add(key);
+    });
+
+    const entryLinkKeys = new Set<string>();
+    timeline.entryChapterLinks.forEach((link, index) => {
+      const key = `${link.entryId}:${link.chapterId}`;
+      if (entryLinkKeys.has(key)) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["entryChapterLinks", index],
+          message: "Duplicate entry chapter link.",
+        });
+      }
+      entryLinkKeys.add(key);
     });
 
     const pointIds = new Set<string>();
@@ -110,6 +131,7 @@ export function emptyWorkTimeline(): WorkTimeline {
   return {
     version: 1,
     eventChapterLinks: [],
+    entryChapterLinks: [],
     emotionPoints: [],
   };
 }

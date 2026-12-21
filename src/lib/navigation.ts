@@ -5,7 +5,8 @@ import {
   requestWorkspaceEntry,
 } from "@/lib/workspace-open";
 
-export type AppPage = "home" | "library" | "editor" | "codex" | "mcp" | "trash";
+export type AppPage =
+  "home" | "library" | "outline" | "editor" | "codex" | "mcp" | "trash";
 export type PageTransitionDirection = "forward" | "back";
 
 export interface NavigationLocationState {
@@ -17,6 +18,7 @@ export interface NavigationLocationState {
 export const APP_PAGE_PATHS: Record<AppPage, string> = {
   home: "/",
   library: "/library",
+  outline: "/outline",
   editor: "/editor",
   codex: "/codex",
   mcp: "/mcp",
@@ -26,6 +28,7 @@ export const APP_PAGE_PATHS: Record<AppPage, string> = {
 export const APP_PAGE_LABEL_KEYS: Record<AppPage, string> = {
   home: "Command.turnto.home",
   library: "Library.title",
+  outline: "Outline.page.title",
   editor: "Editor.page.title",
   codex: "Codex.library.title",
   mcp: "Mcp.page.title",
@@ -34,6 +37,7 @@ export const APP_PAGE_LABEL_KEYS: Record<AppPage, string> = {
 
 export function pageFromPath(pathname: string): AppPage {
   if (pathname.startsWith("/library")) return "library";
+  if (pathname.startsWith("/outline")) return "outline";
   if (pathname.startsWith("/editor")) return "editor";
   if (pathname.startsWith("/codex")) return "codex";
   if (pathname.startsWith("/mcp")) return "mcp";
@@ -45,6 +49,8 @@ export function defaultBackPage(page: AppPage): AppPage | null {
   switch (page) {
     case "library":
       return "home";
+    case "outline":
+      return "library";
     case "editor":
       return "library";
     case "codex":
@@ -68,12 +74,14 @@ export function defaultPageTransition(
   if (
     to === "library" &&
     (from === "editor" ||
+      from === "outline" ||
       from === "codex" ||
       from === "mcp" ||
       from === "trash")
   )
     return "back";
-  if (to === "editor" && from === "codex") return "back";
+  if (to === "editor" && (from === "codex" || from === "outline"))
+    return "back";
   return "forward";
 }
 
@@ -84,6 +92,7 @@ export function navigationStateOf(value: unknown): NavigationLocationState {
     from:
       state.from === "home" ||
       state.from === "library" ||
+      state.from === "outline" ||
       state.from === "editor" ||
       state.from === "codex" ||
       state.from === "mcp" ||

@@ -278,6 +278,12 @@ for (const requestedVersion of protocolVersions) {
       "novels_workspace_get",
       "novels_work_list",
       "novels_chapter_get",
+      "novels_volume_get",
+      "novels_chapter_outline_get",
+      "novels_scene_get",
+      "novels_volume_update",
+      "novels_chapter_outline_update",
+      "novels_scene_update",
       "novels_export_text",
       "novels_trash_list",
     ]) {
@@ -285,6 +291,13 @@ for (const requestedVersion of protocolVersions) {
     }
     const streamingTools = tools.tools.filter(
       (tool) => tool.inputSchema?.properties?.input_stream
+    );
+    const volumeUpdate = tools.tools.find(
+      (tool) => tool.name === "novels_volume_update"
+    );
+    assert.ok(
+      volumeUpdate?.inputSchema?.properties?.plot_summary,
+      "volume update must accept plot_summary"
     );
     assert.ok(streamingTools.length >= 10);
     return `${tools.tools.length} tools, ${streamingTools.length} streaming`;
@@ -305,6 +318,14 @@ for (const requestedVersion of protocolVersions) {
   const prompts = await client.request("prompts/list");
   await test(`${prefix} prompts`, async () => {
     assert.ok(prompts.prompts.length >= 4);
+    const names = new Set(prompts.prompts.map((prompt) => prompt.name));
+    for (const required of [
+      "novels_volume_plan",
+      "novels_chapter_outline_plan",
+      "novels_scene_plan",
+    ]) {
+      assert.ok(names.has(required), `missing ${required}`);
+    }
     return `${prompts.prompts.length} prompts`;
   });
 

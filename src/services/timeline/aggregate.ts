@@ -33,10 +33,14 @@ export function fieldNumber(entry: Entry, key: string): number | null {
     : null;
 }
 
-export function eventInWorkScope(entry: Entry, workId: string): boolean {
+export function entryInWorkScope(entry: Entry, workId: string): boolean {
   return (
     entry.scope.kind === "workspace" || entry.scope.workIds.includes(workId)
   );
+}
+
+export function eventInWorkScope(entry: Entry, workId: string): boolean {
+  return entryInWorkScope(entry, workId);
 }
 
 export function buildEventRecords(

@@ -196,6 +196,7 @@ export function migrateEntry(raw: Record<string, unknown>): Entry {
    * 写死一个阈值而不是让用户先手工整理——迁移要的是无感。 */
   const body = typeof raw.body === "string" ? raw.body : "";
   const { summary, detail } = splitSummary(body);
+  const hasSeparateSummary = typeof raw.summary === "string";
   const scope = scopeSchema.safeParse(raw.scope);
 
   return entrySchema.parse({
@@ -204,8 +205,13 @@ export function migrateEntry(raw: Record<string, unknown>): Entry {
     name: typeof raw.name === "string" ? raw.name : "",
     aliases: toStringArray(raw.aliases),
     tags: toStringArray(raw.tags),
-    summary: typeof raw.summary === "string" ? raw.summary : summary,
-    body: typeof raw.detail === "string" ? raw.detail : detail,
+    summary: hasSeparateSummary ? raw.summary : summary,
+    body:
+      typeof raw.detail === "string"
+        ? raw.detail
+        : hasSeparateSummary
+          ? body
+          : detail,
     fields,
     scope: scope.success ? scope.data : WORKSPACE_SCOPE,
     createdAt: typeof raw.createdAt === "number" ? raw.createdAt : now,
