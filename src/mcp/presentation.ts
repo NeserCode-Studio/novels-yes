@@ -1,4 +1,5 @@
 import type { AppPage } from "@/lib/navigation";
+import { APP_PAGES } from "@/shared/pages";
 
 export interface McpOperationPresentation {
   toolName: string;
@@ -176,15 +177,9 @@ export function describeMcpTool(
 
   if (toolName === "novels_navigate") {
     const target = argumentString(argumentsValue, "target");
-    const page =
-      target === "home" ||
-      target === "library" ||
-      target === "editor" ||
-      target === "codex" ||
-      target === "mcp" ||
-      target === "trash"
-        ? target
-        : null;
+    const page = (APP_PAGES as readonly string[]).includes(target ?? "")
+      ? (target as AppPage)
+      : null;
     return {
       toolName,
       operationKey: operationKeyForTool(toolName),

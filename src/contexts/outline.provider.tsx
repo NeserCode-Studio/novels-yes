@@ -13,14 +13,11 @@ import { OutlineContext, type OutlineContextValue, type OutlineLoadError } from 
 import { useLongTask } from "./long-task";
 import { useWorkspace } from "./workspace";
 import { useLibrary } from "./library";
-import {
-  loadOutline,
-  reconcileChapterIds,
-  saveOutline,
-} from "@/services/outline";
+import { loadOutline } from "@/services/outline";
 import { describeDataFailure } from "@/services/data-integrity";
 import { loadChapterMeta, loadChapterMetas } from "@/services/chapter";
 import { createLogger } from "@/lib/logger";
+import { matchesInvalidation, subscribeDataInvalidated } from "@/lib/data-events";
 import type { OutlineNode } from "@/shared/schema";
 import type { ChapterMeta } from "@/services/chapter";
 
@@ -32,7 +29,7 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
   const { t } = useI18n();
   const { run: runLongTask } = useLongTask();
   const { root } = useWorkspace();
-  const { currentWorkId, setCurrentWorkId, dataVersion } = useLibrary();
+  const { currentWorkId, setCurrentWorkId } = useLibrary();
 
   const [outline, setOutline] = useState<{ nodes: OutlineNode[] }>({
     nodes: [],
@@ -67,10 +64,6 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
     let alive = true;
     setLoadError(null);
     loadOutline(root, currentWorkId)
-      .then((loaded) =>
-        // 早期版本建的章，结构树 id 与章文件名不一致，这里顺带修好。
-        reconcileChapterIds(root, currentWorkId, loaded)
-      )
       .then((next) => {
         if (!alive) return;
         setOutline(next);
@@ -103,37 +96,10 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
   }, [root, currentWorkId]);
 
   /**
-   * 外部改了磁盘（回收站恢复、深度扫描）时重载，但不动当前打开的章节。
-   *
-   * 刻意不并进上面的装载 effect：那个 effect 会按 lastByWork 重新决定
-   * 打开哪一章，恢复一章顺手把用户正在写的章关掉是不能接受的。
-   * 这里只换 outline，选中态原样保留。章元信息不用管——metasKey 由章 id
-   * 列表推出，节点一变那个 effect 自己会重跑。
-   *
-   * 初次挂载时 loadOutline 已跑过，这里靠 dataVersion 跳过首轮重复装载。
+   * 其它页面改了当前作品的结构（回收站恢复、深度扫描、维护脚本）时
+   * 重载树，但不动当前打开的章节。MCP 写入由 bridge 直接调用 reload，
+   * 这里忽略 MCP 来源，避免同一次写入重载两遍。
    */
-  useEffect(() => {
-    if (!root || !currentWorkId) return;
-    let alive = true;
-    void (async () => {
-      try {
-        const next = await loadOutline(root, currentWorkId);
-        if (!alive) return;
-        setOutline(next);
-        setLoadError(null);
-      } catch (err) {
-        log.error("outline reload failed", err);
-        if (!alive) return;
-        setLoadError({ ...describeDataFailure(err), root, workId: currentWorkId });
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dataVersion]);
-
-  /** 记住每部作品最后打开的章节。 */
   useEffect(() => {
     if (!currentWorkId || !currentChapterId) return;
     setLastByWork({ ...(lastByWork ?? {}), [currentWorkId]: currentChapterId });
@@ -162,6 +128,44 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
       setLoadError({ ...describeDataFailure(err), root, workId: currentWorkId });
       throw err;
     }
+  }, [root, currentWorkId]);
+
+  /** 订阅外部结构变更；换作品时旧订阅立即失效，避免写回旧快照。 */
+  useEffect(() => {
+    if (!root || !currentWorkId) return;
+    let alive = true;
+    const unsubscribe = subscribeDataInvalidated((detail) => {
+      if (detail.source === "mcp") return;
+      if (
+        !matchesInvalidation(detail, {
+          domains: ["outline"],
+          root,
+          workId: currentWorkId,
+        })
+      ) {
+        return;
+      }
+      void (async () => {
+        try {
+          const next = await loadOutline(root, currentWorkId);
+          if (!alive) return;
+          setOutline(next);
+          setLoadError(null);
+        } catch (err) {
+          log.error("outline reload failed", err);
+          if (!alive) return;
+          setLoadError({
+            ...describeDataFailure(err),
+            root,
+            workId: currentWorkId,
+          });
+        }
+      })();
+    });
+    return () => {
+      alive = false;
+      unsubscribe();
+    };
   }, [root, currentWorkId]);
 
   const openChapter = useCallback(
@@ -199,14 +203,31 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
     [root, currentWorkId]
   );
 
-  /** 便捷方法：把变更后的树写盘（Context 只暴露命令，不暴露 setOutline 直接落盘）。 */
-  const persist = useCallback(
-    async (next: { nodes: OutlineNode[] }) => {
-      setOutline(next);
-      if (root && currentWorkId) await saveOutline(root, currentWorkId, next);
-    },
-    [root, currentWorkId]
-  );
+  /** 维护类章节写入（段落整理、恢复）后同步字数与更新时间。 */
+  useEffect(() => {
+    if (!root || !currentWorkId) return;
+    return subscribeDataInvalidated((detail) => {
+      if (detail.source === "mcp") return;
+      if (
+        !matchesInvalidation(detail, {
+          domains: ["chapters"],
+          root,
+          workId: currentWorkId,
+        })
+      ) {
+        return;
+      }
+      const work = detail.chapterId
+        ? refreshChapterMeta(detail.chapterId)
+        : reloadChapterMetas();
+      void work.catch((err) => log.warn("chapter meta refresh failed", err));
+    });
+  }, [
+    root,
+    currentWorkId,
+    refreshChapterMeta,
+    reloadChapterMetas,
+  ]);
 
   const chapters = useMemo(
     () =>
@@ -274,7 +295,7 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
       chapters,
       volumes,
       chapterMetas,
-      setOutline: persist,
+      setOutline,
       setCurrentChapterId,
       openChapter,
       reload,
@@ -290,7 +311,6 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
       chapters,
       volumes,
       chapterMetas,
-      persist,
       openChapter,
       reload,
       reloadChapterMetas,

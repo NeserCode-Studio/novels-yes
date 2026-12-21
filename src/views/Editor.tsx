@@ -82,28 +82,21 @@ import { useViewMode, type ViewMode } from "@/contexts/viewmode";
 import {
   addNode as addOutlineNode,
   moveNode as moveOutlineNode,
-  removeNode,
-  updateNode,
 } from "@/services/outline";
 import {
-  createChapter as createChapterFile,
-  countWorkWords,
-  loadChapter,
-  removeChapterIndexEntries,
-  renameChapter as renameChapterFile,
-} from "@/services/chapter";
-import {
-  chapterFile,
-  chapterTextFile,
-  zhuqueDetectionFile,
-} from "@/services/paths";
-import { moveToTrash } from "@/services/trash";
+  createChapterOutline,
+  deleteOutlineBranch,
+  saveOutlineNodeFields,
+} from "@/services/outline-actions";
+import { countWorkWords, loadChapter } from "@/services/chapter";
+import { errorMessage } from "@/application/errors";
 import { useCodex } from "@/contexts/codex";
 import { describeDataFailure } from "@/services/data-integrity";
 import DataErrorPanel from "@/components/framework/DataErrorPanel";
 import { adjustWorkWords, recordWorkWords } from "@/services/stats";
 import { createLogger } from "@/lib/logger";
 import { useAppNavigation } from "@/lib/navigation";
+import { matchesInvalidation, subscribeDataInvalidated } from "@/lib/data-events";
 import { orderedChapterNodes } from "@/lib/outline-sequence";
 import type { Chapter } from "@/shared/schema";
 
@@ -141,8 +134,8 @@ export default function Editor() {
   const { go } = useAppNavigation();
   const { root } = useWorkspace();
   const { setCurrentEntryId } = useCodex();
-  const { currentWorkId, works, dataVersion } = useLibrary();
-  const trashCount = useTrashCount(root, dataVersion);
+  const { currentWorkId, works } = useLibrary();
+  const trashCount = useTrashCount(root);
   const draftWorkIds = useMemo(() => new Set(Object.keys(works)), [works]);
   const {
     chapters,
@@ -160,7 +153,6 @@ export default function Editor() {
 
   const [chapter, setChapter] = useState<Chapter | null>(null);
   const [words, setWords] = useState(0);
-  const [timelineVersion, setTimelineVersion] = useState(0);
   const [loading, setLoading] = useState(false);
   const [failedChapterId, setFailedChapterId] = useState<string | null>(null);
   const [chapterFailure, setChapterFailure] = useState<ReturnType<
@@ -391,6 +383,31 @@ export default function Editor() {
 
   /* 打开章节：懒加载正文（避免打开大作品时一次性读全部章）。 */
   const activeChapterId = currentChapterId;
+
+  /**
+   * MCP 或维护脚本改了当前章时重载正文。
+   *
+   * 本页自己的自动保存不走这里（source 为 "ui"），否则每次保存完都
+   * 重读一遍文件，编辑光标会被旧快照打断。
+   */
+  useEffect(() => {
+    if (!root || !currentWorkId || !activeChapterId) return;
+    return subscribeDataInvalidated((detail) => {
+      if (detail.source !== "mcp" && detail.source !== "maintenance") return;
+      if (
+        !matchesInvalidation(detail, {
+          domains: ["chapters"],
+          root,
+          workId: currentWorkId,
+          chapterId: activeChapterId,
+        })
+      ) {
+        return;
+      }
+      setReloadNonce((value) => value + 1);
+    });
+  }, [root, currentWorkId, activeChapterId]);
+
   useEffect(() => {
     if (!root || !currentWorkId || !activeChapterId) return;
     let alive = true;
@@ -437,7 +454,7 @@ export default function Editor() {
     return () => {
       alive = false;
     };
-  }, [root, currentWorkId, activeChapterId, dataVersion, reloadNonce]);
+  }, [root, currentWorkId, activeChapterId, reloadNonce]);
 
   /* ---------- 新建卷 / 章 ---------- */
 
@@ -461,25 +478,17 @@ export default function Editor() {
       meta?: { status?: "draft" | "revising" | "final"; synopsis?: string }
     ) => {
       if (!root || !currentWorkId) return;
-      /*
-       * 先建章文件拿到 id，再以同一个 id 登记进结构树。
-       *
-       * 结构树 id 决定打开哪一章（currentChapterId 来自 outline），章文件
-       * 路径是 chapters/<id>.json。两者必须是同一个 id，否则保存虽然成功，
-       * 打开时却按另一个 id 去找文件，读到的自然是空章。
-       */
-      const created = await createChapterFile(root, currentWorkId, title);
-      const next = await addOutlineNode(root, currentWorkId, {
-        type: "chapter",
+      const created = await createChapterOutline(
+        root,
+        currentWorkId,
         title,
-        parentId: parentVolumeId,
-        id: created.id,
-        status: meta?.status,
-        synopsis: meta?.synopsis,
-      });
-      setOutline(next);
-      setChapter(created);
-      selectChapter(created.id, "start");
+        parentVolumeId,
+        meta?.synopsis ?? "",
+        { status: meta?.status }
+      );
+      setOutline(created.outline);
+      setChapter(created.chapter);
+      selectChapter(created.chapterId, "start");
     },
     [root, currentWorkId, setOutline, selectChapter]
   );
@@ -494,17 +503,24 @@ export default function Editor() {
       targetIndex: number
     ) => {
       if (!root || !currentWorkId) return;
-      setOutline(
-        await moveOutlineNode(
-          root,
-          currentWorkId,
-          nodeId,
-          targetParentId,
-          targetIndex
-        )
-      );
+      try {
+        setOutline(
+          await moveOutlineNode(
+            root,
+            currentWorkId,
+            nodeId,
+            targetParentId,
+            targetIndex
+          )
+        );
+      } catch (err) {
+        log.error("outline move failed", err);
+        toast.error("Outline.toast.moveFailed", {
+          description: errorMessage(err),
+        });
+      }
     },
-    [root, currentWorkId, setOutline]
+    [root, currentWorkId, setOutline, toast]
   );
 
   /** 结构树内联编辑：章状态与摘要。 */
@@ -519,9 +535,25 @@ export default function Editor() {
       }
     ) => {
       if (!root || !currentWorkId) return;
-      setOutline(await updateNode(root, currentWorkId, nodeId, patch));
+      const node =
+        chapters.find((item) => item.id === nodeId) ??
+        volumes.find((item) => item.id === nodeId);
+      if (!node) {
+        throw new Error("Outline node not found.");
+      }
+      const nextPatch =
+        node.type === "volume"
+          ? { preface: patch.preface, plotSummary: patch.plotSummary }
+          : {
+              status: patch.status,
+              synopsis: patch.synopsis,
+              plotSummary: patch.plotSummary,
+            };
+      setOutline(
+        await saveOutlineNodeFields(root, currentWorkId, nodeId, nextPatch)
+      );
     },
-    [root, currentWorkId, setOutline]
+    [root, currentWorkId, chapters, volumes, setOutline]
   );
 
   /*
@@ -565,96 +597,60 @@ export default function Editor() {
       setRenaming(false);
       return;
     }
-    const updated = await renameChapterFile(
-      root,
-      currentWorkId,
-      chapter,
-      title
-    );
-    setChapter(updated);
-    setOutline(await updateNode(root, currentWorkId, updated.id, { title }));
-    setRenameDraft("");
-    setRenaming(false);
-  }, [root, currentWorkId, chapter, renameDraft, setOutline]);
+    try {
+      setOutline(
+        await saveOutlineNodeFields(root, currentWorkId, chapter.id, { title })
+      );
+      const updated = await loadChapter(root, currentWorkId, chapter.id);
+      if (updated) setChapter(updated);
+      setRenameDraft("");
+      setRenaming(false);
+    } catch (err) {
+      log.error("chapter rename failed", err);
+      toast.error("Editor.chapter.renameFailed", {
+        description: errorMessage(err),
+      });
+    }
+  }, [root, currentWorkId, chapter, renameDraft, setOutline, toast]);
 
-  /** 删除当前章：先删正文文件，再从结构树上摘掉节点。 */
+  /** 删除当前章：整条分支进回收站，再从结构树上摘掉节点。 */
   const deleteCurrentChapter = useCallback(async () => {
     if (!root || !currentWorkId || !chapter) return;
-    const index = chapters.findIndex((c) => c.id === chapter.id);
-    /*
-     * 先入回收站再摘节点。
-     *
-     * 顺序很关键：若先删文件再入回收站，清单里记的会是"不存在"的路径，
-     * 恢复时拿不到任何数据。反过来则先有备份，后摘引用。
-     */
-    const node = chapters[index];
-    const parentVolume = volumes.find(
-      (volume) => volume.id === (node?.parentId ?? null)
-    );
-    await moveToTrash(root, {
-      kind: "chapter",
-      originId: chapter.id,
-      /* 恢复时要靠它找回收该章的作品，缺了就挂不回结构树。 */
-      workId: currentWorkId,
-      paths: [
-        chapterFile(currentWorkId, chapter.id),
-        chapterTextFile(currentWorkId, chapter.id),
-        zhuqueDetectionFile(currentWorkId, chapter.id),
-      ],
-      title: chapter.title,
-      sourceTitle: [work?.title, parentVolume?.title]
-        .filter(Boolean)
-        .join(" / "),
-      preview:
-        node?.synopsis || node?.plotSummary || chapter.cards[0]?.text || "",
-      modifiedAt: node?.updatedAt ?? chapter.updatedAt,
-      parentId: node?.parentId ?? null,
-      order: node?.order ?? 0,
-      node: node
-        ? {
-            id: node.id,
-            type: node.type,
-            title: node.title,
-            parentId: node.parentId,
-            order: node.order,
-            status: node.status,
-            synopsis: node.synopsis,
-            plotSummary: node.plotSummary,
-            createdAt: node.createdAt,
-            updatedAt: node.updatedAt,
-          }
-        : null,
-    });
-    await removeChapterIndexEntries(root, currentWorkId, [chapter.id]).catch(
-      (err) => log.warn("chapter index removal failed", err)
-    );
-    const next = await removeNode(root, currentWorkId, chapter.id);
-    setOutline(next);
-    /* 选中相邻的章；没有别的章就回到空态。 */
-    selectChapter(
-      next.nodes.some((n) => n.id === chapter.id)
-        ? null
-        : (chapters[index - 1]?.id ?? chapters[index + 1]?.id ?? null)
-    );
-    setChapter(null);
-    setPendingDelete(null);
+    const deletingId = chapter.id;
+    const index = chapters.findIndex((c) => c.id === deletingId);
+    try {
+      const next = await deleteOutlineBranch(root, currentWorkId, deletingId);
+      setOutline(next);
+      /* 选中相邻的章；没有别的章就回到空态。 */
+      const remaining = chapters.filter((c) => c.id !== deletingId);
+      const neighbour =
+        chapters[index - 1]?.id ?? chapters[index + 1]?.id ?? null;
+      selectChapter(
+        neighbour && remaining.some((c) => c.id === neighbour)
+          ? neighbour
+          : (next.nodes.find((n) => n.type === "chapter")?.id ?? null)
+      );
+      setChapter(null);
+      setPendingDelete(null);
+      toast.success("Outline.toast.deleted");
+    } catch (err) {
+      log.error("chapter delete failed", err);
+      toast.error("Outline.toast.deleteFailed", {
+        description: errorMessage(err),
+      });
+    }
   }, [
     root,
     currentWorkId,
     chapter,
     chapters,
-    volumes,
-    work,
     setOutline,
     selectChapter,
+    toast,
   ]);
 
   /**
    * 删除整卷：连同其下所有章一起进回收站。
-   *
-   * 「刚写一两章就想推翻重写」是这个操作的主要场景，所以它必须是可恢复的
-   * ——章正文、结构树节点都要完整带走。摘节点时删卷即可，removeNode 级联
-   * 会带走下面的章节点；但章文件要先入回收站，否则恢复时正文找不回来。
    */
   const deleteVolume = useCallback(
     async (volumeId: string) => {
@@ -662,66 +658,25 @@ export default function Editor() {
       const volume = volumes.find((v) => v.id === volumeId);
       if (!volume) return;
       const kids = chapters.filter((c) => c.parentId === volumeId);
-
-      const paths = kids.flatMap((c) => [
-        chapterFile(currentWorkId, c.id),
-        chapterTextFile(currentWorkId, c.id),
-        zhuqueDetectionFile(currentWorkId, c.id),
-      ]);
-      await moveToTrash(root, {
-        kind: "volume",
-        originId: volumeId,
-        workId: currentWorkId,
-        paths,
-        title: volume.title,
-        sourceTitle: work?.title ?? "",
-        preview: volume.preface || volume.synopsis || "",
-        modifiedAt: Math.max(
-          volume.updatedAt,
-          ...kids.map((child) => child.updatedAt)
-        ),
-        parentId: volume.parentId,
-        order: volume.order,
-        subtree: [volume, ...kids].map((n) => ({
-          id: n.id,
-          type: n.type,
-          title: n.title,
-          parentId: n.parentId,
-          order: n.order,
-          status: n.status,
-          synopsis: n.synopsis,
-          preface: n.preface,
-          plotSummary: n.plotSummary,
-          createdAt: n.createdAt,
-          updatedAt: n.updatedAt,
-        })),
-      });
-      await removeChapterIndexEntries(
-        root,
-        currentWorkId,
-        kids.map((child) => child.id)
-      ).catch((err) => log.warn("volume index removal failed", err));
-      /* removeNode 级联删除卷与其下所有章节点。 */
-      const next = await removeNode(root, currentWorkId, volumeId);
-      setOutline(next);
-      /* 正在编辑的章若随卷被删，切到别的章或回到空态。 */
-      if (chapter && kids.some((c) => c.id === chapter.id)) {
-        const fallback = next.nodes.find((n) => n.type === "chapter");
-        selectChapter(fallback?.id ?? null, "start");
-        setChapter(null);
+      try {
+        const next = await deleteOutlineBranch(root, currentWorkId, volumeId);
+        setOutline(next);
+        /* 正在编辑的章若随卷被删，切到别的章或回到空态。 */
+        if (chapter && kids.some((c) => c.id === chapter.id)) {
+          const fallback = next.nodes.find((n) => n.type === "chapter");
+          selectChapter(fallback?.id ?? null, "start");
+          setChapter(null);
+        }
+        setPendingVolumeDelete(null);
+        toast.success("Outline.toast.deleted");
+      } catch (err) {
+        log.error("volume delete failed", err);
+        toast.error("Outline.toast.deleteFailed", {
+          description: errorMessage(err),
+        });
       }
-      setPendingVolumeDelete(null);
     },
-    [
-      root,
-      currentWorkId,
-      volumes,
-      chapters,
-      chapter,
-      work,
-      setOutline,
-      selectChapter,
-    ]
+    [root, currentWorkId, volumes, chapters, chapter, setOutline, selectChapter, toast]
   );
 
   /*
@@ -928,10 +883,6 @@ export default function Editor() {
                   onMoveNode={moveOutline}
                   onUpdateNode={updateOutlineMeta}
                   onDeleteVolume={(id) => setPendingVolumeDelete(id)}
-                  timelineVersion={timelineVersion}
-                  onTimelineChange={() =>
-                    setTimelineVersion((current) => current + 1)
-                  }
                 />
               </div>
             </ResizablePanel>
@@ -1185,10 +1136,6 @@ export default function Editor() {
                       root={root}
                       workId={currentWorkId}
                       chapterId={chapter?.id ?? null}
-                      refreshVersion={dataVersion}
-                      onTimelineChange={() =>
-                        setTimelineVersion((current) => current + 1)
-                      }
                     />
 
                     <section className="mt-auto flex flex-col gap-2">

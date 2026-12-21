@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { mapWithConcurrency } from "@/lib/concurrency";
 import { AppError } from "./errors";
 import { requireRoot, requireWorkId } from "./helpers";
 import { defineAppCommand } from "./types";
@@ -181,13 +182,26 @@ async function linkedMaterials(
       eventIds.add(point.eventId);
     }
   }
-  const linkedEntryIds = timeline.entryChapterLinks
-    .filter((link) => link.chapterId === chapter.id)
-    .map((link) => link.entryId);
-  const [eventEntries, linkedEntries] = await Promise.all([
-    Promise.all([...eventIds].map((id) => loadEntry(root, id))),
-    Promise.all(linkedEntryIds.map((id) => loadEntry(root, id))),
-  ]);
+  const linkedEntryIds = [
+    ...new Set(
+      timeline.entryChapterLinks
+        .filter((link) => link.chapterId === chapter.id)
+        .map((link) => link.entryId)
+    ),
+  ];
+  const uniqueEntryIds = [...new Set([...eventIds, ...linkedEntryIds])];
+  const loadedEntries = await mapWithConcurrency(uniqueEntryIds, 8, (id) =>
+    loadEntry(root, id)
+  );
+  const entryById = new Map(
+    uniqueEntryIds.map((id, index) => [id, loadedEntries[index]])
+  );
+  const eventEntries = [...eventIds]
+    .map((id) => entryById.get(id))
+    .filter((entry): entry is Entry => Boolean(entry));
+  const linkedEntries = linkedEntryIds
+    .map((id) => entryById.get(id))
+    .filter((entry): entry is Entry => Boolean(entry));
 
   return {
     source_chapter: {
@@ -332,14 +346,20 @@ const volumeUpdate = defineAppCommand({
     const outline = await loadOutline(root, workId);
     const node = requireNode(outline, input.node_id, "volume");
     assertRevision(node, input.expected_updated_at);
-    const next = await updateNode(root, workId, node.id, {
-      ...(input.title !== undefined ? { title: input.title } : {}),
-      ...(input.preface !== undefined ? { preface: input.preface } : {}),
-      ...(input.plot_summary !== undefined
-        ? { plotSummary: input.plot_summary }
-        : {}),
-      ...(input.collapsed !== undefined ? { collapsed: input.collapsed } : {}),
-    });
+    const next = await updateNode(
+      root,
+      workId,
+      node.id,
+      {
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.preface !== undefined ? { preface: input.preface } : {}),
+        ...(input.plot_summary !== undefined
+          ? { plotSummary: input.plot_summary }
+          : {}),
+        ...(input.collapsed !== undefined ? { collapsed: input.collapsed } : {}),
+      },
+      { expectedUpdatedAt: input.expected_updated_at }
+    );
     return {
       node_type: "volume" as const,
       node: next.nodes.find((item) => item.id === node.id) ?? null,
@@ -386,14 +406,23 @@ const chapterOutlineUpdate = defineAppCommand({
     const outline = await loadOutline(root, workId);
     const node = requireNode(outline, input.node_id, "chapter");
     assertRevision(node, input.expected_updated_at);
-    const next = await saveOutlineNodeFields(root, workId, node, {
-      ...(input.title !== undefined ? { title: input.title } : {}),
-      ...(input.status !== undefined ? { status: input.status } : {}),
-      ...(input.synopsis !== undefined ? { synopsis: input.synopsis } : {}),
-      ...(input.plot_summary !== undefined
-        ? { plotSummary: input.plot_summary }
-        : {}),
-    });
+    const next = await saveOutlineNodeFields(
+      root,
+      workId,
+      node.id,
+      {
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.status !== undefined ? { status: input.status } : {}),
+        ...(input.synopsis !== undefined ? { synopsis: input.synopsis } : {}),
+        ...(input.plot_summary !== undefined
+          ? { plotSummary: input.plot_summary }
+          : {}),
+      },
+      {
+        expectedUpdatedAt: input.expected_updated_at,
+        expectedType: "chapter",
+      }
+    );
     return {
       node_type: "chapter" as const,
       node: next.nodes.find((item) => item.id === node.id) ?? null,
@@ -440,14 +469,20 @@ const sceneUpdate = defineAppCommand({
     const outline = await loadOutline(root, workId);
     const node = requireNode(outline, input.node_id, "scene");
     assertRevision(node, input.expected_updated_at);
-    const next = await updateNode(root, workId, node.id, {
-      ...(input.title !== undefined ? { title: input.title } : {}),
-      ...(input.synopsis !== undefined ? { synopsis: input.synopsis } : {}),
-      ...(input.plot_summary !== undefined
-        ? { plotSummary: input.plot_summary }
-        : {}),
-      ...(input.collapsed !== undefined ? { collapsed: input.collapsed } : {}),
-    });
+    const next = await updateNode(
+      root,
+      workId,
+      node.id,
+      {
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.synopsis !== undefined ? { synopsis: input.synopsis } : {}),
+        ...(input.plot_summary !== undefined
+          ? { plotSummary: input.plot_summary }
+          : {}),
+        ...(input.collapsed !== undefined ? { collapsed: input.collapsed } : {}),
+      },
+      { expectedUpdatedAt: input.expected_updated_at }
+    );
     return {
       node_type: "scene" as const,
       node: next.nodes.find((item) => item.id === node.id) ?? null,

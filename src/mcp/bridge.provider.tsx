@@ -10,6 +10,7 @@ import { useCodex } from "@/contexts/codex";
 import { useLibrary } from "@/contexts/library";
 import { useOutline } from "@/contexts/outline";
 import { useWorkspace } from "@/contexts/workspace";
+import { notifyDataInvalidated } from "@/lib/data-events";
 import { createLogger } from "@/lib/logger";
 import { pageFromPath, type AppPage } from "@/lib/navigation";
 import {
@@ -47,6 +48,7 @@ import {
   describeMcpTool,
 } from "./presentation";
 import { getMcpPrompt } from "./prompts";
+import { planMcpRefresh } from "./refresh";
 import { readMcpResource } from "./resources";
 import { errorResponse, successResponse } from "./result";
 import {
@@ -277,51 +279,49 @@ export function McpBridgeProvider({ children }: { children: ReactNode }) {
       };
     };
 
-    const refreshAfterWrite = async (toolName: string) => {
-      const lifecycle = [
-        "novels_workspace_create",
-        "novels_workspace_open",
-        "novels_workspace_close",
-        "novels_workspace_migrate",
-        "novels_workspace_delete",
-      ].includes(toolName);
-      if (!lifecycle) {
-        const currentLibrary = libraryRef.current;
-        const currentOutline = outlineRef.current;
-        const refreshes: Promise<unknown>[] = [];
-        if (toolName.startsWith("novels_codex_")) {
-          refreshes.push(codexRef.current.reload());
-        } else {
-          refreshes.push(
-            currentLibrary.refresh(),
-            currentOutline.reload(),
-            currentOutline.reloadChapterMetas()
-          );
-        }
-        await Promise.allSettled(refreshes);
-        currentLibrary.bumpDataVersion();
+    const refreshAfterWrite = async (
+      toolName: string,
+      argumentsValue: Record<string, unknown>,
+      result: unknown
+    ) => {
+      const current = state.current;
+      const plan = planMcpRefresh(
+        toolName,
+        argumentsValue,
+        {
+          root: current.root,
+          workId: current.workId,
+          chapterId: current.chapterId,
+        },
+        result
+      );
+      const targetIsCurrentWork =
+        !plan.workId || !current.workId || plan.workId === current.workId;
+      const refreshes: Promise<unknown>[] = [];
+      if (plan.library) refreshes.push(libraryRef.current.refresh());
+      if (plan.outline && targetIsCurrentWork && current.workId) {
+        refreshes.push(outlineRef.current.reload());
       }
-      const uris = [
-        "novels://workspace",
-        "novels://workspace/recent",
-        "novels://works",
-        "novels://codex/types",
-        "novels://trash",
-        "novels://drafts",
-        "novels://settings",
-      ];
-      if (state.current.workId) {
-        const workId = state.current.workId;
-        uris.push(
-          `novels://works/${workId}`,
-          `novels://works/${workId}/outline`,
-          `novels://works/${workId}/chapters`,
-          `novels://works/${workId}/stats`
-        );
+      if (plan.chapterMetas && targetIsCurrentWork && current.workId) {
+        refreshes.push(outlineRef.current.reloadChapterMetas());
       }
-      await invoke("mcp_notify_resources_changed", {
-        request: { uris },
-      }).catch((err) => log.warn("MCP resource notification failed", err));
+      if (plan.codex) refreshes.push(codexRef.current.reload());
+      await Promise.allSettled(refreshes);
+
+      if (plan.domains.length > 0) {
+        notifyDataInvalidated({
+          domains: plan.domains,
+          root: current.root,
+          workId: plan.workId ?? current.workId,
+          chapterId: plan.chapterId,
+          source: "mcp",
+        });
+      }
+      if (plan.uris.length > 0) {
+        await invoke("mcp_notify_resources_changed", {
+          request: { uris: [...plan.uris] },
+        }).catch((err) => log.warn("MCP resource notification failed", err));
+      }
     };
 
     const handleToolCall = async (payload: McpBridgeRequest) => {
@@ -558,7 +558,7 @@ export function McpBridgeProvider({ children }: { children: ReactNode }) {
               detail: undefined,
             });
             try {
-              await refreshAfterWrite(command.id);
+              await refreshAfterWrite(command.id, parsed.data, result);
             } catch (err) {
               log.warn("MCP refresh after write failed", {
                 requestId: payload.request_id,

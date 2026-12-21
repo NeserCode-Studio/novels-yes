@@ -14,6 +14,10 @@ import { useCodex } from "@/contexts/codex";
 import { useOutline } from "@/contexts/outline";
 import { useThemeContext } from "@/contexts/theme";
 import { orderedChapterNodes } from "@/lib/outline-sequence";
+import {
+  matchesInvalidation,
+  subscribeDataInvalidated,
+} from "@/lib/data-events";
 import type { Entry } from "@/services/codex";
 import {
   addEventChapterLinks,
@@ -42,16 +46,12 @@ interface ChapterEmotionSectionProps {
   root: string | null;
   workId: string | null;
   chapterId: string | null;
-  refreshVersion?: number;
-  onTimelineChange?: () => void;
 }
 
 export function ChapterEmotionSection({
   root,
   workId,
   chapterId,
-  refreshVersion,
-  onTimelineChange,
 }: ChapterEmotionSectionProps) {
   const { t } = useI18n();
   const toast = useToast();
@@ -98,7 +98,23 @@ export function ChapterEmotionSection({
     return () => {
       cancelled = true;
     };
-  }, [refreshVersion, reloadVersion, root, workId]);
+  }, [reloadVersion, root, workId]);
+
+  /** 时间线写入（含 MCP / 其它页面）后重载本作品数据。 */
+  useEffect(() => {
+    if (!root || !workId) return;
+    return subscribeDataInvalidated((detail) => {
+      if (
+        matchesInvalidation(detail, {
+          domains: ["timeline"],
+          root,
+          workId,
+        })
+      ) {
+        setReloadVersion((current) => current + 1);
+      }
+    });
+  }, [root, workId]);
 
   useEffect(() => {
     setDialogOpen(false);
@@ -206,7 +222,6 @@ export function ChapterEmotionSection({
     if (!root || !workId) return false;
     try {
       setTimeline(await upsertEmotionPoint(root, workId, point));
-      onTimelineChange?.();
       toast.success("Codex.timeline.saved");
       return true;
     } catch {
@@ -219,7 +234,6 @@ export function ChapterEmotionSection({
     if (!root || !workId) return false;
     try {
       setTimeline(await removeEmotionPoint(root, workId, pointId));
-      onTimelineChange?.();
       toast.success("Codex.timeline.deleted");
       return true;
     } catch {
@@ -237,7 +251,6 @@ export function ChapterEmotionSection({
       setTimeline(
         await addEventChapterLinks(root, workId, entry.id, [chapterId])
       );
-      onTimelineChange?.();
       toast.success("Codex.timeline.eventCreated");
     } catch {
       toast.warning("Codex.timeline.eventCreatedUnplaced");
@@ -628,7 +641,6 @@ export function ChapterEmotionSection({
         onOpenChange={setLinkDialogOpen}
         onChanged={(nextTimeline) => {
           setTimeline(nextTimeline);
-          onTimelineChange?.();
         }}
       />
     </>

@@ -169,6 +169,15 @@ the volume contract or a scene through the chapter contract:
 | Chapter   | `novels_chapter_outline_get` | `novels_chapter_outline_update` | `novels_chapter_outline_plan` |
 | Scene     | `novels_scene_get`           | `novels_scene_update`           | `novels_scene_plan`           |
 
+Each update tool accepts only the fields listed in `writable_fields` for its
+node profile: volume `title`, `preface`, `plot_summary`, `collapsed`; chapter
+`title`, `status`, `synopsis`, `plot_summary`; scene `title`, `synopsis`,
+`plot_summary`, `collapsed`. `expected_updated_at` rejects stale writes.
+
+Navigation targets are the fixed application pages `home`, `library`, `outline`,
+`editor`, `codex`, `mcp`, `trash`, plus the `settings` dialog target. Arbitrary
+routes are rejected.
+
 The node-specific read tools return the node, ancestor path, children and
 siblings. Chapter and scene context also includes linked emotion points, events
 and Codex entries. The plan prompts expand that context read-only; proposed

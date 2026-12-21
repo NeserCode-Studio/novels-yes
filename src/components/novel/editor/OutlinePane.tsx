@@ -60,6 +60,10 @@ import { useThemeContext } from "@/contexts/theme";
 import { useWorkspace } from "@/contexts/workspace";
 import DataErrorPanel from "@/components/framework/DataErrorPanel";
 import {
+  matchesInvalidation,
+  subscribeDataInvalidated,
+} from "@/lib/data-events";
+import {
   loadEmotionTypeConfig,
   loadWorkTimeline,
   type EmotionTypeConfig,
@@ -67,7 +71,11 @@ import {
 } from "@/services/timeline";
 import type { OutlineNode } from "@/shared/schema";
 import { createLogger } from "@/lib/logger";
-import { computeIndexByPosition } from "@/lib/outline-move";
+import {
+  computeIndexByPosition,
+  siblingsFor,
+  siblingsForParent,
+} from "@/lib/outline-move";
 import { markdownSummary } from "@/lib/markdown-preview";
 
 import ChapterMetaDialog from "./ChapterMetaDialog";
@@ -118,10 +126,6 @@ export interface OutlinePaneProps {
   ) => Promise<void>;
   /** 删除整卷（连同其下所有章进回收站）；父级负责确认与落盘。 */
   onDeleteVolume: (volumeId: string) => void;
-  /** 时间线在编辑页内变更时递增，用于刷新章节状态指示器。 */
-  timelineVersion?: number;
-  /** 章节联动数据变更后通知上层刷新。 */
-  onTimelineChange?: () => void;
 }
 
 /**
@@ -684,8 +688,6 @@ export default function OutlinePane({
   onMoveNode,
   onUpdateNode,
   onDeleteVolume,
-  timelineVersion = 0,
-  onTimelineChange,
 }: OutlinePaneProps) {
   const { t } = useI18n();
   const { theme } = useThemeContext();
@@ -706,7 +708,7 @@ export default function OutlinePane({
     loadError: outlineLoadError,
     reload: reloadOutline,
   } = useOutline();
-  const { currentWorkId, dataVersion } = useLibrary();
+  const { currentWorkId } = useLibrary();
 
   /** 新建卷对话框。 */
   const [volumeDialog, setVolumeDialog] = useState(false);
@@ -743,6 +745,7 @@ export default function OutlinePane({
     timeline: WorkTimeline;
     config: EmotionTypeConfig;
   } | null>(null);
+  const [timelineRevision, setTimelineRevision] = useState(0);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
   /** 相对时间的基准：每分钟刷新一次即可，太频繁只会白白重渲染。 */
@@ -777,7 +780,23 @@ export default function OutlinePane({
     return () => {
       cancelled = true;
     };
-  }, [currentWorkId, dataVersion, root, timelineVersion]);
+  }, [currentWorkId, root, timelineRevision]);
+
+  /** 时间线被任意路径写入后刷新章节状态指示。 */
+  useEffect(() => {
+    if (!root || !currentWorkId) return;
+    return subscribeDataInvalidated((detail) => {
+      if (
+        matchesInvalidation(detail, {
+          domains: ["timeline"],
+          root,
+          workId: currentWorkId,
+        })
+      ) {
+        setTimelineRevision((current) => current + 1);
+      }
+    });
+  }, [currentWorkId, root]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: DRAG_ACTIVATION })
@@ -951,17 +970,9 @@ export default function OutlinePane({
    * 只有卷内才需要按类型过滤：那下面的同级必然全是章。
    */
   const siblingsOf = useCallback(
-    (node: OutlineNode): OutlineNode[] => {
-      const sameParent =
-        node.parentId === null
-          ? [
-              ...volumes.filter((v) => v.parentId === null),
-              ...(chaptersByVolume.get(null) ?? []),
-            ]
-          : (chaptersByVolume.get(node.parentId) ?? []);
-      return [...sameParent].sort((a, b) => a.order - b.order);
-    },
-    [volumes, chaptersByVolume]
+    (node: OutlineNode): OutlineNode[] =>
+      siblingsFor(node, [...volumes, ...chapters]),
+    [volumes, chapters]
   );
 
   /**
@@ -972,15 +983,9 @@ export default function OutlinePane({
    * 是空的，此时落点只能是 0（追加进去），这正是期望行为。
    */
   const siblingsOfTarget = useCallback(
-    (targetParentId: string | null): OutlineNode[] => {
-      if (targetParentId !== null)
-        return chaptersByVolume.get(targetParentId) ?? [];
-      return [
-        ...volumes.filter((v) => v.parentId === null),
-        ...(chaptersByVolume.get(null) ?? []),
-      ].sort((a, b) => a.order - b.order);
-    },
-    [volumes, chaptersByVolume]
+    (targetParentId: string | null): OutlineNode[] =>
+      siblingsForParent(targetParentId, [...volumes, ...chapters]),
+    [volumes, chapters]
   );
 
   function handleDragStart(e: DragStartEvent) {
@@ -1140,7 +1145,11 @@ export default function OutlinePane({
       targetParentId,
       index,
     });
-    void onMoveNode(nodeId, targetParentId, index);
+    void Promise.resolve(
+      onMoveNode(nodeId, targetParentId, index)
+    ).catch(() => {
+      /* 上层已经显示错误提示；这里只防止拖拽回调留下未处理的 rejection。 */
+    });
     layoutAtStart.current = null;
   }
 
@@ -1304,7 +1313,6 @@ export default function OutlinePane({
               ? { ...current, timeline }
               : current
           );
-          onTimelineChange?.();
         }}
       />
       {/* 标题栏 */}
