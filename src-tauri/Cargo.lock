@@ -59,34 +59,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
-name = "app-template"
-version = "0.1.0"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "dashmap",
- "encoding_rs",
- "fontdb",
- "keyring",
- "log",
- "rand 0.9.5",
- "rmcp",
- "serde",
- "serde_json",
- "sha2",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-http",
- "tauri-plugin-opener",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tower",
- "uuid",
-]
-
-[[package]]
 name = "async-broadcast"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2565,6 +2537,34 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "memoffset",
+]
+
+[[package]]
+name = "novels-yes"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "dashmap",
+ "encoding_rs",
+ "fontdb",
+ "keyring",
+ "log",
+ "rand 0.9.5",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-http",
+ "tauri-plugin-opener",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "uuid",
 ]
 
 [[package]]

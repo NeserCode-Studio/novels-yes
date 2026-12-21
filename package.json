@@ -1,13 +1,19 @@
 {
-  "name": "app-template",
+  "name": "novels-yes",
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "preview": "vite preview",
     "tauri": "tauri",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "test:mcp": "node tests/mcp/live-regression.mjs",
     "test:mcp:trash": "node tests/mcp/trash-roundtrip.mjs",
     "test:mcp:fixture": "node tests/mcp/fixture-1000.mjs",
@@ -100,7 +106,8 @@
     "shadcn": "^2.6.3",
     "typescript": "~5.6.2",
     "typescript-eslint": "^8.24.0",
-    "vite": "^6.0.3"
+    "vite": "^6.0.3",
+    "vitest": "^3.2.7"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

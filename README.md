@@ -43,8 +43,8 @@ novels-yes 把作品、卷、章、段落、素材、统计和回收站放进同
 
 当前项目通过源码构建桌面应用。首次准备需要安装：
 
-- Node.js 18 或更新版本
-- pnpm 9 或更新版本
+- Node.js 20 或更新版本
+- pnpm 10 或更新版本
 - Rust stable
 - [Tauri 平台依赖](https://tauri.app/start/prerequisites/)
 
@@ -65,6 +65,20 @@ pnpm tauri build
 ```
 
 构建完成后，安装包位于 `src-tauri/target/release/bundle/`。
+
+### 开发检查
+
+提交前可以运行以下检查：
+
+```bash
+pnpm test                                      # Vitest 单元测试
+pnpm exec tsc --noEmit -p tsconfig.app.json    # TypeScript 类型检查
+pnpm lint                                      # ESLint
+cargo check --manifest-path src-tauri/Cargo.toml
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+也可以使用 `pnpm typecheck` 执行类型检查。前端测试使用 Vitest，配置见 `vitest.config.ts`，默认运行 `src/**/*.test.ts`。GitHub Actions 会在推送和拉取请求时执行前端与 Rust 检查，工作流见 `.github/workflows/ci.yml`。
 
 > [!NOTE]
 > 在浏览器里打开开发服务器只能预览界面；托盘、原生文件读写、AI 凭据库和 MCP 需要 Tauri 桌面环境。

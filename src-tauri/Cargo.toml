@@ -1,12 +1,12 @@
 [package]
-name = "app-template"
+name = "novels-yes"
 version = "0.1.0"
-description = "A Tauri App"
+description = "A local novel-writing workspace desktop app"
 authors = ["nesercode"]
 edition = "2021"
 
 [lib]
-name = "app_template_lib"
+name = "novels_yes_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
