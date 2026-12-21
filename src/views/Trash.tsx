@@ -40,6 +40,8 @@ import { useI18n, useToast } from "@/composables";
 import { useLibrary } from "@/contexts/library";
 import { useWorkspace } from "@/contexts/workspace";
 import { useAppNavigation } from "@/lib/navigation";
+import { createLogger } from "@/lib/logger";
+import { describeDataFailure } from "@/services/data-integrity";
 import {
   listTrash,
   loadTrashPreview,
@@ -53,6 +55,8 @@ import {
 import { scanAndRepair } from "@/services/workspace";
 
 type TrashFilter = "all" | TrashKind;
+
+const log = createLogger("Trash");
 
 const FILTERS: TrashFilter[] = ["all", "work", "volume", "chapter"];
 
@@ -239,6 +243,9 @@ export default function Trash() {
       if (dangling) {
         notifyCount("Trash.scanDangling", dangling, "error");
       }
+      if (report.corruptOutlines.length) {
+        notifyCount("Trash.scanCorrupt", report.corruptOutlines.length, "error");
+      }
       if (
         !report.orphans.length &&
         !report.flagsFixed.length &&
@@ -251,8 +258,14 @@ export default function Trash() {
       await refresh();
       bumpDataVersion();
       await reload();
-    } catch {
-      toast.error("Library.toast.failed");
+    } catch (err) {
+      log.error("deep scan failed", err);
+      const failure = describeDataFailure(err);
+      if (failure.code === "data_corrupt") {
+        toast.error("DataError.workspaceDescription");
+      } else {
+        toast.error("Library.toast.failed");
+      }
     } finally {
       setScanning(false);
     }

@@ -7,7 +7,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useWorkspace } from "./workspace";
-import { LibraryContext, type LibraryContextValue } from "./library";
+import { LibraryContext, type LibraryContextValue, type LibraryLoadError } from "./library";
+import { describeDataFailure } from "@/services/data-integrity";
 import { createLogger } from "@/lib/logger";
 import {
   loadWorkspace,
@@ -85,6 +86,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const { root } = useWorkspace();
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [loadedRoot, setLoadedRoot] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<LibraryLoadError | null>(null);
   const [works, setWorks] = useState<Record<string, Work>>({});
   const [currentWorkId, setCurrentWorkIdState] = useState<string | null>(() =>
     root ? (readCurrentWorkMap()[root] ?? null) : null
@@ -98,17 +100,20 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     if (!root) {
       setWorkspace(null);
       setLoadedRoot(null);
+      setLoadError(null);
       setWorks({});
       setCurrentWorkIdState(null);
       return;
     }
     setLoadedRoot(null);
+    setLoadError(null);
     let alive = true;
     reloadAll(root)
       .then(({ ws, works: list }) => {
         if (!alive) return;
         setWorkspace(ws);
         setLoadedRoot(root);
+        setLoadError(null);
         setWorks(list);
         const remembered = readCurrentWorkMap()[root];
         const restored = remembered && list[remembered] ? remembered : null;
@@ -117,7 +122,10 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
         log.info("library loaded", { works: Object.keys(list).length });
       })
       .catch((err) => {
+        if (!alive) return;
         log.error("library load failed", err);
+        setLoadedRoot(null);
+        setLoadError({ ...describeDataFailure(err), root });
       });
     return () => {
       alive = false;
@@ -134,9 +142,16 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
 
   const refresh = useCallback(async () => {
     if (!root) return;
-    const { ws, works: list } = await reloadAll(root);
-    setWorkspace(ws);
-    setWorks(list);
+    try {
+      const { ws, works: list } = await reloadAll(root);
+      setWorkspace(ws);
+      setLoadError(null);
+      setWorks(list);
+    } catch (err) {
+      log.error("library refresh failed", err);
+      setLoadError({ ...describeDataFailure(err), root });
+      throw err;
+    }
   }, [root]);
 
   /**
@@ -264,6 +279,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     () => ({
       workspace,
       loadedRoot,
+      loadError,
       currentWorkId,
       works,
       setWorkspace,
@@ -282,6 +298,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     [
       workspace,
       loadedRoot,
+      loadError,
       currentWorkId,
       works,
       refresh,

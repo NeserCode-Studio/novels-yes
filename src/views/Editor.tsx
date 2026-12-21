@@ -99,6 +99,8 @@ import {
 } from "@/services/paths";
 import { moveToTrash } from "@/services/trash";
 import { useCodex } from "@/contexts/codex";
+import { describeDataFailure } from "@/services/data-integrity";
+import DataErrorPanel from "@/components/framework/DataErrorPanel";
 import { adjustWorkWords, recordWorkWords } from "@/services/stats";
 import { createLogger } from "@/lib/logger";
 import { useAppNavigation } from "@/lib/navigation";
@@ -152,6 +154,8 @@ export default function Editor() {
     setPendingParagraphId,
     setOutline,
     refreshChapterMeta,
+    loadError: outlineLoadError,
+    reload: reloadOutline,
   } = useOutline();
 
   const [chapter, setChapter] = useState<Chapter | null>(null);
@@ -159,6 +163,10 @@ export default function Editor() {
   const [timelineVersion, setTimelineVersion] = useState(0);
   const [loading, setLoading] = useState(false);
   const [failedChapterId, setFailedChapterId] = useState<string | null>(null);
+  const [chapterFailure, setChapterFailure] = useState<ReturnType<
+    typeof describeDataFailure
+  > | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [focusedParagraphId, setFocusedParagraphId] = useState<string | null>(
     null
   );
@@ -388,20 +396,23 @@ export default function Editor() {
     let alive = true;
     setLoading(true);
     setFailedChapterId(null);
+    setChapterFailure(null);
     loadChapter(root, currentWorkId, activeChapterId)
       .then((next) => {
-        /*
-         * 读不到正文时必须说出来。返回 null 说明章文件不存在或解析失败，
-         * 此时若静默不 setChapter，正文区会是一片空白——
-         * 用户看到的是"我的字没了"，而不是"这个文件读不出来"。
-         */
         if (!next) {
-          log.error("chapter file missing or unreadable", {
+          log.error("chapter file missing", {
             workId: currentWorkId,
             chapterId: activeChapterId,
           });
           if (alive) {
             setChapter(null);
+            setChapterFailure({
+              code: "not_found",
+              message: "The chapter file is missing.",
+              file: null,
+              backup: null,
+              corrupt: false,
+            });
             setFailedChapterId(activeChapterId);
           }
           return;
@@ -409,12 +420,14 @@ export default function Editor() {
         if (alive) {
           setChapter(next);
           setFailedChapterId(null);
+          setChapterFailure(null);
         }
       })
       .catch((err) => {
         log.error("chapter load failed", err);
         if (alive) {
           setChapter(null);
+          setChapterFailure(describeDataFailure(err));
           setFailedChapterId(activeChapterId);
         }
       })
@@ -424,7 +437,7 @@ export default function Editor() {
     return () => {
       alive = false;
     };
-  }, [root, currentWorkId, activeChapterId, dataVersion]);
+  }, [root, currentWorkId, activeChapterId, dataVersion, reloadNonce]);
 
   /* ---------- 新建卷 / 章 ---------- */
 
@@ -951,6 +964,25 @@ export default function Editor() {
                   {t("Editor.chapter.loading")}
                 </p>
               </div>
+            ) : failedChapterId === activeChapterId && chapterFailure ? (
+              <DataErrorPanel
+                titleKey={
+                  chapterFailure.corrupt
+                    ? "DataError.chapterCorruptTitle"
+                    : "DataError.chapterMissingTitle"
+                }
+                descriptionKey={
+                  chapterFailure.corrupt
+                    ? "DataError.chapterCorruptDescription"
+                    : "DataError.chapterMissingDescription"
+                }
+                file={chapterFailure.file}
+                backup={chapterFailure.backup}
+                onRetry={() => setReloadNonce((value) => value + 1)}
+                retryLabelKey="DataError.retry"
+                onBack={() => go("library")}
+                backLabelKey="DataError.backLibrary"
+              />
             ) : chapter ? (
               /*
                * Continuous chapter stream: the active chapter still runs on
@@ -979,7 +1011,14 @@ export default function Editor() {
                 root={root}
                 workId={currentWorkId}
                 onWordsChange={setWords}
-                onSaved={setChapter}
+                onSaved={(saved) => {
+                  /*
+                   * 卸载冲刷可能在切章之后才完成；晚到的旧章保存结果不能
+                   * 覆盖当前正在看的章，否则界面会闪回上一章内容。
+                   */
+                  if (saved.id !== activeChapterId) return;
+                  setChapter(saved);
+                }}
                 onWordsCommitted={(chapterWords, previousChapterWords) =>
                   commitWords(chapter.id, chapterWords, previousChapterWords)
                 }
@@ -992,6 +1031,19 @@ export default function Editor() {
                   setCurrentEntryId(entryId);
                   go("codex");
                 }}
+              />
+            ) : outlineLoadError &&
+              outlineLoadError.root === root &&
+              outlineLoadError.workId === currentWorkId ? (
+              <DataErrorPanel
+                titleKey="DataError.outlineTitle"
+                descriptionKey="DataError.outlineDescription"
+                file={outlineLoadError.file}
+                backup={outlineLoadError.backup}
+                onRetry={() => void reloadOutline().catch(() => undefined)}
+                retryLabelKey="DataError.retry"
+                onBack={() => go("library")}
+                backLabelKey="DataError.backLibrary"
               />
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-3">

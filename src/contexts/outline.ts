@@ -2,10 +2,18 @@ import { createContext, useContext } from "react";
 
 import type { Outline, OutlineNode } from "@/shared/schema";
 import type { ChapterMeta } from "@/services/chapter";
+import type { DataFailureInfo } from "@/services/data-integrity";
+
+export interface OutlineLoadError extends DataFailureInfo {
+  root: string;
+  workId: string;
+}
 
 export interface OutlineContextValue {
   /** 当前作品的完整结构树。 */
   outline: Outline;
+  /** 最近一次结构树装载或刷新失败的详情；成功后清空。 */
+  loadError: OutlineLoadError | null;
   /** 当前打开的章节 id。 */
   currentChapterId: string | null;
   /**
@@ -50,6 +58,7 @@ export interface OutlineContextValue {
 
 export const OutlineContext = createContext<OutlineContextValue>({
   outline: { nodes: [] },
+  loadError: null,
   currentChapterId: null,
   readingChapterId: null,
   pendingParagraphId: null,

@@ -79,6 +79,7 @@ export async function saveOutlineNodeFields(
     normalizedPatch.title !== undefined &&
     normalizedPatch.title !== node.title
   ) {
+    /* 章文件存在但损坏时 loadChapter 会抛 data_corrupt，这里不会走新建分支覆盖它。 */
     const chapter = await loadChapter(root, workId, node.id);
     if (chapter) {
       await renameChapter(root, workId, chapter, normalizedPatch.title);

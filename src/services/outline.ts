@@ -7,6 +7,7 @@
 
 import { createFs, joinRel } from "./fs";
 import { outlineFile } from "./paths";
+import { failCorruptFile } from "./data-integrity";
 import {
   chapterSchema,
   outlineSchema,
@@ -22,19 +23,22 @@ export function emptyOutline(): Outline {
   return { nodes: [] };
 }
 
-/** 读取结构树；文件不存在或解析失败回退到空树。 */
+/** 读取结构树；文件不存在返回空树，存在但解析失败则备份并抛 data_corrupt。 */
 export async function loadOutline(
   root: string,
-  workId: string
+  workId: string,
+  options: { readOnly?: boolean } = {}
 ): Promise<Outline> {
   const fs2 = createFs(root);
   const file = outlineFile(workId);
   if (!(await fs2.exists(file))) return emptyOutline();
+  const raw = await fs2.readText(file);
   try {
-    return outlineSchema.parse(JSON.parse(await fs2.readText(file)));
+    return outlineSchema.parse(JSON.parse(raw));
   } catch (err) {
-    log.error("outline parse failed", workId, err);
-    return emptyOutline();
+    return failCorruptFile(root, file, err, raw, {
+      backup: !options.readOnly,
+    });
   }
 }
 
@@ -337,7 +341,7 @@ export async function reconcileChapterIds(
   }
   if (!infos.size) return outline;
 
-  /** 同一时刻建的两章误差在百毫秒内；超过这个跨度就不认。 */
+  /** 同一次建章产生的两个 createdAt 只差十几毫秒；容差放宽到 5 秒以兼容慢盘，超过这个跨度就不认。 */
   const TOLERANCE_MS = 5_000;
   const used = new Set<string>();
   const mapping = new Map<string, string>();

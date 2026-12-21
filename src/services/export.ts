@@ -15,6 +15,7 @@ import { createFs, joinRel } from "./fs";
 import { cardsToText } from "./chapter";
 import { loadOutline } from "./outline";
 import { loadWork } from "./workspace";
+import { failCorruptFile } from "./data-integrity";
 import { chapterSchema, type OutlineNode } from "@/shared/schema";
 import { createLogger } from "@/lib/logger";
 
@@ -114,39 +115,42 @@ export async function buildExportText(
     blocks.push(formatTitle(work.title, opts.titleFormat, 1));
   }
   for (const node of chapters) {
-    const raw = await fs2
-      .readText(joinRel("works", workId, "chapters", node.id + ".json"))
-      .catch(() => null);
-    if (raw === null) {
-      log.warn("export: chapter unreadable, skipped", node.id);
+    const rel = joinRel("works", workId, "chapters", node.id + ".json");
+    const exists = await fs2.exists(rel).catch(() => false);
+    if (!exists) {
+      log.warn("export: chapter file missing, skipped", node.id);
       continue;
     }
-    const parsed = chapterSchema.safeParse(JSON.parse(raw));
-    if (!parsed.success) {
-      log.warn("export: chapter bad data, skipped", node.id);
-      continue;
+    const raw = await fs2.readText(rel);
+    try {
+      const parsed = chapterSchema.parse(JSON.parse(raw));
+      const vol = volumeTitleFor(node);
+      if (vol && vol.title.trim() !== lastVolume) {
+        blocks.push(
+          opts.format === "md"
+            ? formatTitle(vol.title, opts.titleFormat, 2)
+            : vol.title.trim()
+        );
+        const preface = vol.preface.trim();
+        if (preface) blocks.push(formatBody(preface, opts));
+        lastVolume = vol.title.trim();
+      }
+      if (opts.includeChapterTitle || opts.format === "md") {
+        blocks.push(
+          opts.format === "md"
+            ? formatTitle(node.title, opts.titleFormat, 3)
+            : formatTitle(node.title, opts.titleFormat)
+        );
+      }
+      const body = formatBody(cardsToText(parsed.cards), opts);
+      if (body) blocks.push(body);
+    } catch (err) {
+      /*
+       * 坏章不静默跳过：导出缺章比导出失败更难发现。先备份原文件再中止，
+       * 由调用方把 data_corrupt 呈现给用户。
+       */
+      return failCorruptFile(root, rel, err, raw);
     }
-
-    const vol = volumeTitleFor(node);
-    if (vol && vol.title.trim() !== lastVolume) {
-      blocks.push(
-        opts.format === "md"
-          ? formatTitle(vol.title, opts.titleFormat, 2)
-          : vol.title.trim()
-      );
-      const preface = vol.preface.trim();
-      if (preface) blocks.push(formatBody(preface, opts));
-      lastVolume = vol.title.trim();
-    }
-    if (opts.includeChapterTitle || opts.format === "md") {
-      blocks.push(
-        opts.format === "md"
-          ? formatTitle(node.title, opts.titleFormat, 3)
-          : formatTitle(node.title, opts.titleFormat)
-      );
-    }
-    const body = formatBody(cardsToText(parsed.data.cards), opts);
-    if (body) blocks.push(body);
   }
 
   /* 块间空一行：段间留白符合中文长篇阅读习惯。 */

@@ -28,6 +28,22 @@ export const I18nTexts = {
     "Home.openedAt": "Opened {time}",
     "Home.openedJustNow": "just now",
     "Home.openedUnknown": "Previously opened",
+    "DataError.file": "File",
+    "DataError.backup": "Backup copy",
+    "DataError.retry": "Retry",
+    "DataError.backLibrary": "Back to workspace",
+    "DataError.workspaceTitle": "Workspace data is damaged",
+    "DataError.workspaceDescription":
+      "The workspace manifest could not be read. The original file was left untouched, and no data was reset. Restore it from the backup copy or another copy, then retry.",
+    "DataError.outlineTitle": "This work's outline is damaged",
+    "DataError.outlineDescription":
+      "The outline file could not be read. The original file was left untouched, and no nodes were reset. Inspect the file or restore it from the backup copy, then retry.",
+    "DataError.chapterCorruptTitle": "This chapter is damaged",
+    "DataError.chapterCorruptDescription":
+      "The chapter file could not be read. The original file was left untouched and will not be overwritten. Inspect the file or restore it from the backup copy, then retry.",
+    "DataError.chapterMissingTitle": "This chapter file is missing",
+    "DataError.chapterMissingDescription":
+      "The outline lists this chapter, but its file was not found on disk. It was not recreated, so nothing is silently overwritten.",
     "Library.title": "Workspace",
     "Library.section.works": "Works",
     "Library.summary.words": "Words",
@@ -978,6 +994,8 @@ export const I18nTexts = {
       "Re-registered {count} chapter(s) that had files but no outline entry.",
     "Trash.scanDangling":
       "{count} chapter(s) have no file on disk; entries left in place.",
+    "Trash.scanCorrupt":
+      "{count} work(s) have a damaged outline that could not be read; left untouched.",
     "Trash.kind.work": "Work",
     "Trash.kind.chapter": "Chapter",
     "Trash.kind.volume": "Volume",
@@ -1296,6 +1314,22 @@ export const I18nTexts = {
     "Home.openedAt": "打开于 {time}",
     "Home.openedJustNow": "此刻",
     "Home.openedUnknown": "曾打开过",
+    "DataError.file": "文件",
+    "DataError.backup": "备份副本",
+    "DataError.retry": "重试",
+    "DataError.backLibrary": "返回工作区",
+    "DataError.workspaceTitle": "工作区数据已损坏",
+    "DataError.workspaceDescription":
+      "工作区清单无法读取。原文件保持未改动，也没有被重置为空清单。请检查该文件，或从备份副本恢复后再重试。",
+    "DataError.outlineTitle": "这部作品的结构树已损坏",
+    "DataError.outlineDescription":
+      "结构树文件无法读取。原文件保持未改动，也没有被重置为空树。请检查该文件，或从备份副本恢复后再重试。",
+    "DataError.chapterCorruptTitle": "这一章的正文文件已损坏",
+    "DataError.chapterCorruptDescription":
+      "章节文件无法读取。原文件保持未改动，也不会被覆盖。请检查该文件，或从备份副本恢复后再重试。",
+    "DataError.chapterMissingTitle": "这一章的正文文件缺失",
+    "DataError.chapterMissingDescription":
+      "结构树里有这一章，但磁盘上没有找到对应的正文文件。系统不会自动重建，以免覆盖任何内容。",
     "Library.title": "工作区",
     "Library.section.works": "作品",
     "Library.summary.words": "总字数",
@@ -2171,6 +2205,8 @@ export const I18nTexts = {
       "已把 {count} 个「有章文件、结构树无节点」的章节重新挂回。",
     "Trash.scanDangling":
       "{count} 个章节在磁盘上已无对应文件，节点保持原样未动。",
+    "Trash.scanCorrupt":
+      "{count} 部作品的结构树已损坏、无法读取，未做任何改动。",
     "Trash.kind.work": "作品",
     "Trash.kind.chapter": "章节",
     "Trash.kind.volume": "卷",

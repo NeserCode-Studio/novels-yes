@@ -64,7 +64,7 @@ async function requireChapter(
 ): Promise<Chapter> {
   const chapter = await loadChapter(root, workId, chapterId);
   if (!chapter) {
-    throw new AppError("not_found", "The chapter was not found or is unreadable.");
+    throw new AppError("not_found", "The chapter was not found.");
   }
   return chapter;
 }

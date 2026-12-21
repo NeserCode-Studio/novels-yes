@@ -45,6 +45,7 @@ import { useI18n, useToast } from "@/composables";
 import { useLibrary } from "@/contexts/library";
 import { useOutline } from "@/contexts/outline";
 import { useWorkspace } from "@/contexts/workspace";
+import DataErrorPanel from "@/components/framework/DataErrorPanel";
 import { createLogger } from "@/lib/logger";
 import { useAppNavigation } from "@/lib/navigation";
 import { addNode, moveNode } from "@/services/outline";
@@ -93,7 +94,13 @@ export default function OutlineDesigner() {
   const toast = useToast();
   const { root, isOpen } = useWorkspace();
   const { currentWorkId, works, loadedRoot } = useLibrary();
-  const { outline, setOutline, openChapter } = useOutline();
+  const {
+    outline,
+    loadError: outlineLoadError,
+    reload: reloadOutline,
+    setOutline,
+    openChapter,
+  } = useOutline();
   const { go, back } = useAppNavigation();
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -429,6 +436,26 @@ export default function OutlineDesigner() {
     if (!saved) return;
     openChapter(currentWorkId, selectedNode.id);
     go("editor");
+  }
+
+  if (
+    outlineLoadError &&
+    outlineLoadError.root === root &&
+    outlineLoadError.workId === currentWorkId
+  ) {
+    return (
+      <div className="view-outline bg-background flex h-full min-h-0 flex-col">
+        <DataErrorPanel
+          titleKey="DataError.outlineTitle"
+          descriptionKey="DataError.outlineDescription"
+          file={outlineLoadError.file}
+          backup={outlineLoadError.backup}
+          onRetry={() => void reloadOutline().catch(() => undefined)}
+          onBack={back}
+          backLabelKey="Outline.back"
+        />
+      </div>
+    );
   }
 
   if (!work) return null;

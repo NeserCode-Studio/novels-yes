@@ -58,6 +58,7 @@ import { useLibrary } from "@/contexts/library";
 import { useOutline } from "@/contexts/outline";
 import { useThemeContext } from "@/contexts/theme";
 import { useWorkspace } from "@/contexts/workspace";
+import DataErrorPanel from "@/components/framework/DataErrorPanel";
 import {
   loadEmotionTypeConfig,
   loadWorkTimeline,
@@ -702,6 +703,8 @@ export default function OutlinePane({
     chapterMetas,
     currentChapterId,
     readingChapterId,
+    loadError: outlineLoadError,
+    reload: reloadOutline,
   } = useOutline();
   const { currentWorkId, dataVersion } = useLibrary();
 
@@ -1222,6 +1225,23 @@ export default function OutlinePane({
           ))}
         </ul>
       </SortableContext>
+    );
+  }
+
+  if (
+    outlineLoadError &&
+    outlineLoadError.root === root &&
+    outlineLoadError.workId === currentWorkId
+  ) {
+    return (
+      <DataErrorPanel
+        titleKey="DataError.outlineTitle"
+        descriptionKey="DataError.outlineDescription"
+        file={outlineLoadError.file}
+        backup={outlineLoadError.backup}
+        onRetry={() => void reloadOutline().catch(() => undefined)}
+        className="flex h-full items-center justify-center px-3 py-4"
+      />
     );
   }
 

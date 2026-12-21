@@ -51,6 +51,7 @@ import { useI18n, useToast, useTrashCount } from "@/composables";
 import { useLibrary } from "@/contexts/library";
 import { useWorkspace } from "@/contexts/workspace";
 import { useLongTask } from "@/contexts/long-task";
+import DataErrorPanel from "@/components/framework/DataErrorPanel";
 import { loadStats, recordWorkWords } from "@/services/stats";
 import {
   countWorkWords,
@@ -96,6 +97,7 @@ export default function Library() {
   const {
     root,
     isOpen,
+    close,
     reveal,
     pickMigrationTarget,
     migrate,
@@ -103,8 +105,11 @@ export default function Library() {
   } = useWorkspace();
   const {
     workspace,
-    works,
+    loadedRoot,
+    loadError,
     currentWorkId,
+    works,
+    refresh,
     create,
     updateWork,
     archive,
@@ -531,6 +536,23 @@ export default function Library() {
   }
 
   if (!isOpen || !root) return null;
+
+  if (loadError && loadError.root === root && loadedRoot !== root) {
+    return (
+      <div className="view-library bg-background h-full overflow-y-auto">
+        <DataErrorPanel
+          titleKey="DataError.workspaceTitle"
+          descriptionKey="DataError.workspaceDescription"
+          file={loadError.file}
+          backup={loadError.backup}
+          onRetry={() => {
+            void refresh().catch(() => undefined);
+          }}
+          onBack={close}
+        />
+      </div>
+    );
+  }
 
   /* ---------- 已选择工作区 ---------- */
   return (

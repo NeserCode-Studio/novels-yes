@@ -67,6 +67,7 @@ import { TypeGlyph } from "@/components/novel/codex/TypeGlyph";
 import { StoryTimelinePanel } from "@/components/novel/codex/timeline/StoryTimelinePanel";
 import { useJumpHighlight } from "@/hooks/useJumpHighlight";
 import { loadChapter } from "@/services/chapter";
+import { isAppError } from "@/application/errors";
 import { createLogger } from "@/lib/logger";
 import { useAppNavigation } from "@/lib/navigation";
 
@@ -694,6 +695,9 @@ export default function CodexLibrary() {
           )?.id ?? null;
       } catch (err) {
         log.warn("mention paragraph lookup failed", err);
+        if (isAppError(err) && err.code === "data_corrupt") {
+          toast.error("DataError.chapterCorruptTitle");
+        }
       }
     }
     openChapter(record.workId, record.chapterId, paragraphId);

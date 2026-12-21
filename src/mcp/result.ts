@@ -23,6 +23,8 @@ const RECOVERY: Record<string, string> = {
     "Reload the application WebView, wait for MCP readiness and retry.",
   cancelled: "Retry only if the operation is still needed.",
   rate_limited: "Wait for the rate-limit window and retry.",
+  data_corrupt:
+    "Inspect the damaged file and restore it from its .corrupt backup or another copy before retrying; the original data was not overwritten.",
   operation_failed: "Inspect the application logs and retry the operation.",
 };
 

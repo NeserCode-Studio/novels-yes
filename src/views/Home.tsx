@@ -156,7 +156,7 @@ export default function Home() {
   const library = useLibrary();
   const { setCurrentEntryId } = useCodex();
   const mcpRuntime = useMcpRuntime();
-  const { root, recent, recentOpenedAt, pickPath, open, removeRecent } =
+  const { root, recent, recentOpenedAt, pickPath, open, close, removeRecent } =
     useWorkspace();
   const [pendingOpen, setPendingOpen] = useState<PendingWorkspaceOpen | null>(
     null
@@ -262,6 +262,18 @@ export default function Home() {
       open(pendingOpen.path);
     }
   }, [open, pendingOpen]);
+
+  useEffect(() => {
+    if (!pendingOpen || !library.loadError) return;
+    if (library.loadError.root !== pendingOpen.path) return;
+    openingRef.current = false;
+    finishedRef.current = true;
+    setPendingOpen(null);
+    setProgress(0);
+    toast.error("Home.workspaceInvalid");
+    if (rootRef.current === pendingOpen.path) close();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [close, library.loadError, pendingOpen]);
 
   useEffect(() => {
     if (!pendingOpen || finishedRef.current) return;

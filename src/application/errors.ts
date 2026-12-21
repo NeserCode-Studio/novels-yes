@@ -11,6 +11,7 @@ export type AppErrorCode =
   | "bridge_unavailable"
   | "cancelled"
   | "rate_limited"
+  | "data_corrupt"
   | "operation_failed";
 
 export class AppError extends Error {

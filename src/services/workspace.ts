@@ -13,6 +13,8 @@ import { createFs } from "./fs";
 import { joinRel } from "./fs";
 import { moveToTrash } from "./trash";
 import { loadOutline, reconcileChapterIds, saveOutline } from "./outline";
+import { corruptDataError, failCorruptFile } from "./data-integrity";
+import { isAppError } from "@/application/errors";
 import { workspaceFile, workMetaFile, workDir, WORKS_DIR } from "./paths";
 import {
   chapterSchema,
@@ -122,7 +124,12 @@ export async function deleteWork(
   return next;
 }
 
-/** 读取工作区清单；若文件不存在或解析失败则回退到空清单并写入。 */
+/**
+ * 读取工作区清单；文件不存在时初始化空清单。
+ *
+ * 清单存在但解析失败时绝不回退为空清单覆盖：先备份原文件，再抛
+ * data_corrupt，由调用方展示错误并等待用户修复或恢复备份。
+ */
 export async function loadWorkspace(root: string): Promise<Workspace> {
   const fs2 = createFs(root);
   const file = workspaceFile();
@@ -131,16 +138,13 @@ export async function loadWorkspace(root: string): Promise<Workspace> {
     await saveWorkspace(root, ws);
     return ws;
   }
+  const raw = await fs2.readText(file);
   try {
-    const raw = await fs2.readText(file);
     const parsed = workspaceSchema.parse(JSON.parse(raw));
     log.info("workspace loaded", { works: parsed.order.length });
     return parsed;
   } catch (err) {
-    log.error("workspace parse failed, resetting", err);
-    const ws = emptyWorkspace();
-    await saveWorkspace(root, ws);
-    return ws;
+    return failCorruptFile(root, file, err, raw);
   }
 }
 
@@ -208,11 +212,22 @@ export async function createWork(
   return { ws: next, work };
 }
 
-/** 读取作品元数据。 */
-export async function loadWork(root: string, workId: string): Promise<Work> {
+/** 读取作品元数据；解析失败时保留备份并抛 data_corrupt。 */
+export async function loadWork(
+  root: string,
+  workId: string,
+  options: { readOnly?: boolean } = {}
+): Promise<Work> {
   const fs2 = createFs(root);
-  const raw = await fs2.readText(workMetaFile(workId));
-  return workSchema.parse(JSON.parse(raw));
+  const file = workMetaFile(workId);
+  const raw = await fs2.readText(file);
+  try {
+    return workSchema.parse(JSON.parse(raw));
+  } catch (err) {
+    return failCorruptFile(root, file, err, raw, {
+      backup: !options.readOnly,
+    });
+  }
 }
 
 /** 保存作品元数据。 */
@@ -282,6 +297,8 @@ export interface ScanReport {
   danglingChapters: { workId: string; count: number }[];
   /** 磁盘上有章文件、结构树里却没有节点，已按文件时间重新挂回的章。 */
   recoveredChapters: { workId: string; count: number }[];
+  /** 结构树损坏、无法读取的作品；只报告，不覆盖。 */
+  corruptOutlines: { workId: string; file: string }[];
 }
 
 export interface ScanPreviewReport {
@@ -294,6 +311,8 @@ export interface ScanPreviewReport {
   }[];
   danglingChapters: { workId: string; count: number }[];
   orphanChapterFiles: { workId: string; count: number }[];
+  /** 结构树损坏、无法读取的作品（只读扫描不写盘，不做备份）。 */
+  corruptOutlines: { workId: string; file: string }[];
 }
 
 /**
@@ -304,14 +323,21 @@ export async function scanWorkspaceReadOnly(
   root: string
 ): Promise<ScanPreviewReport> {
   const fs2 = createFs(root);
-  const raw = await fs2.readText(workspaceFile());
-  const ws = workspaceSchema.parse(JSON.parse(raw));
+  const file = workspaceFile();
+  const raw = await fs2.readText(file);
+  let ws: Workspace;
+  try {
+    ws = workspaceSchema.parse(JSON.parse(raw));
+  } catch (err) {
+    throw corruptDataError(file, err);
+  }
   const report: ScanPreviewReport = {
     orphans: [],
     missing: [],
     flagMismatches: [],
     danglingChapters: [],
     orphanChapterFiles: [],
+    corruptOutlines: [],
   };
   const dirNames = (await fs2.exists(WORKS_DIR))
     ? await fs2.readDir(WORKS_DIR)
@@ -319,7 +345,7 @@ export async function scanWorkspaceReadOnly(
   const onDisk = new Set<string>();
   for (const name of dirNames) {
     try {
-      const work = await loadWork(root, name);
+      const work = await loadWork(root, name, { readOnly: true });
       onDisk.add(name);
       if (!ws.order.includes(name) && !ws.archived.includes(name)) {
         report.orphans.push({
@@ -335,7 +361,7 @@ export async function scanWorkspaceReadOnly(
   for (const id of [...ws.order, ...ws.archived]) {
     if (!onDisk.has(id)) report.missing.push({ id });
     try {
-      const work = await loadWork(root, id);
+      const work = await loadWork(root, id, { readOnly: true });
       const manifestArchived = ws.archived.includes(id);
       if ((work.archived ?? false) !== manifestArchived) {
         report.flagMismatches.push({
@@ -355,7 +381,7 @@ export async function scanWorkspaceReadOnly(
   ];
   for (const workId of ids) {
     try {
-      const outline = await loadOutline(root, workId);
+      const outline = await loadOutline(root, workId, { readOnly: true });
       let files: string[] = [];
       try {
         files = await fs2.readDir(joinRel("works", workId, "chapters"));
@@ -382,6 +408,19 @@ export async function scanWorkspaceReadOnly(
       }
     } catch (err) {
       log.warn("read-only scan: work inspection failed", { workId, err });
+      if (isAppError(err) && err.code === "data_corrupt") {
+        const details =
+          err.details && typeof err.details === "object"
+            ? (err.details as { file?: unknown })
+            : {};
+        report.corruptOutlines.push({
+          workId,
+          file:
+            typeof details.file === "string"
+              ? details.file
+              : joinRel("works", workId, "outline.json"),
+        });
+      }
     }
   }
   return report;
@@ -412,6 +451,7 @@ export async function scanAndRepair(root: string): Promise<ScanReport> {
     flagsFixed: [],
     danglingChapters: [],
     recoveredChapters: [],
+    corruptOutlines: [],
   };
 
   const dirNames = (await fs2.exists(WORKS_DIR))
@@ -547,6 +587,19 @@ async function scanWorkOutlines(
       if (restored) report.recoveredChapters.push({ workId, count: restored });
     } catch (err) {
       log.warn("scan: outline reconcile failed", { workId, err });
+      if (isAppError(err) && err.code === "data_corrupt") {
+        const details =
+          err.details && typeof err.details === "object"
+            ? (err.details as { file?: unknown })
+            : {};
+        report.corruptOutlines.push({
+          workId,
+          file:
+            typeof details.file === "string"
+              ? details.file
+              : joinRel("works", workId, "outline.json"),
+        });
+      }
     }
   }
 }

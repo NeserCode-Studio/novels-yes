@@ -9,7 +9,7 @@ import {
 import { useLocalStorageState } from "ahooks";
 
 import { useI18n } from "@/composables";
-import { OutlineContext, type OutlineContextValue } from "./outline";
+import { OutlineContext, type OutlineContextValue, type OutlineLoadError } from "./outline";
 import { useLongTask } from "./long-task";
 import { useWorkspace } from "./workspace";
 import { useLibrary } from "./library";
@@ -18,6 +18,7 @@ import {
   reconcileChapterIds,
   saveOutline,
 } from "@/services/outline";
+import { describeDataFailure } from "@/services/data-integrity";
 import { loadChapterMeta, loadChapterMetas } from "@/services/chapter";
 import { createLogger } from "@/lib/logger";
 import type { OutlineNode } from "@/shared/schema";
@@ -36,6 +37,7 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
   const [outline, setOutline] = useState<{ nodes: OutlineNode[] }>({
     nodes: [],
   });
+  const [loadError, setLoadError] = useState<OutlineLoadError | null>(null);
   const [currentChapterId, setCurrentChapterId] = useState<string | null>(null);
   /** 阅读位置：滚动正文时更新，只驱动结构树高亮。 */
   const [readingChapterId, setReadingChapterId] = useState<string | null>(null);
@@ -56,12 +58,14 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!root || !currentWorkId) {
       setOutline({ nodes: [] });
+      setLoadError(null);
       setCurrentChapterId(null);
       setReadingChapterId(null);
       setPendingParagraphId(null);
       return;
     }
     let alive = true;
+    setLoadError(null);
     loadOutline(root, currentWorkId)
       .then((loaded) =>
         // 早期版本建的章，结构树 id 与章文件名不一致，这里顺带修好。
@@ -70,6 +74,7 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
       .then((next) => {
         if (!alive) return;
         setOutline(next);
+        setLoadError(null);
         const pending = pendingJumpRef.current;
         const requested =
           pending?.workId === currentWorkId &&
@@ -83,7 +88,13 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
         setCurrentChapterId(requested ?? (exists ? remembered : null));
         setReadingChapterId(null);
       })
-      .catch((err) => log.error("outline load failed", err));
+      .catch((err) => {
+        log.error("outline load failed", err);
+        if (!alive) return;
+        setOutline({ nodes: [] });
+        setCurrentChapterId(null);
+        setLoadError({ ...describeDataFailure(err), root, workId: currentWorkId });
+      });
     return () => {
       alive = false;
     };
@@ -109,8 +120,11 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
         const next = await loadOutline(root, currentWorkId);
         if (!alive) return;
         setOutline(next);
+        setLoadError(null);
       } catch (err) {
         log.error("outline reload failed", err);
+        if (!alive) return;
+        setLoadError({ ...describeDataFailure(err), root, workId: currentWorkId });
       }
     })();
     return () => {
@@ -139,7 +153,15 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
 
   const reload = useCallback(async () => {
     if (!root || !currentWorkId) return;
-    setOutline(await loadOutline(root, currentWorkId));
+    try {
+      const next = await loadOutline(root, currentWorkId);
+      setOutline(next);
+      setLoadError(null);
+    } catch (err) {
+      log.error("outline reload failed", err);
+      setLoadError({ ...describeDataFailure(err), root, workId: currentWorkId });
+      throw err;
+    }
   }, [root, currentWorkId]);
 
   const openChapter = useCallback(
@@ -243,6 +265,7 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
   const value = useMemo<OutlineContextValue>(
     () => ({
       outline,
+      loadError,
       currentChapterId,
       readingChapterId,
       pendingParagraphId,
@@ -260,6 +283,7 @@ export function OutlineProvider({ children }: { children: ReactNode }) {
     }),
     [
       outline,
+      loadError,
       currentChapterId,
       readingChapterId,
       pendingParagraphId,

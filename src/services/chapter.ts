@@ -12,6 +12,7 @@ import {
   chapterTextFile,
   zhuqueDetectionFile,
 } from "./paths";
+import { failCorruptFile } from "./data-integrity";
 import {
   cardSchema,
   chapterIndexSchema,
@@ -22,7 +23,7 @@ import {
 } from "@/shared/schema";
 import { createLogger } from "@/lib/logger";
 import { paragraphsFromText } from "@/lib/chinese-paragraphs";
-import { AppError, RevisionConflictError } from "@/application/errors";
+import { RevisionConflictError } from "@/application/errors";
 
 const log = createLogger("ChapterService");
 
@@ -154,11 +155,12 @@ export function emptyChapter(id: string, title: string): Chapter {
   });
 }
 
-/** 读取章；文件不存在时返回 null（懒加载场景）。 */
+/** 读取章；文件不存在时返回 null，存在但解析失败则备份并抛 data_corrupt。 */
 export async function loadChapter(
   root: string,
   workId: string,
-  chapterId: string
+  chapterId: string,
+  options: { readOnly?: boolean } = {}
 ): Promise<Chapter | null> {
   const fs2 = createFs(root);
   const file = chapterFile(workId, chapterId);
@@ -167,8 +169,9 @@ export async function loadChapter(
   try {
     return chapterSchema.parse(JSON.parse(raw));
   } catch (err) {
-    log.error("chapter parse failed", chapterId, err);
-    return null;
+    return failCorruptFile(root, file, err, raw, {
+      backup: !options.readOnly,
+    });
   }
 }
 
@@ -206,27 +209,23 @@ export async function saveChapter(
   const jsonFile = chapterFile(workId, chapter.id);
   let currentRevision = chapter.revision;
   if (await fs2.exists(jsonFile)) {
+    const raw = await fs2.readText(jsonFile);
+    let current: Chapter;
     try {
-      const current = chapterSchema.parse(
-        JSON.parse(await fs2.readText(jsonFile))
-      );
-      currentRevision = current.revision;
-      if (
-        expectedRevision !== undefined &&
-        currentRevision !== expectedRevision
-      ) {
-        throw new RevisionConflictError(currentRevision, current.updatedAt);
-      }
+      current = chapterSchema.parse(JSON.parse(raw));
     } catch (err) {
-      if (err instanceof RevisionConflictError) throw err;
-      log.error("chapter revision check failed", chapter.id, err);
-      if (expectedRevision !== undefined) {
-        throw new AppError(
-          "operation_failed",
-          "The current chapter file could not be read, so the write was not applied.",
-          { chapterId: chapter.id }
-        );
-      }
+      /*
+       * 现有章文件损坏时绝不覆盖：即使调用方没带 expectedRevision（UI 自动保存），
+       * 也要先备份原文件并让保存失败，把损坏位留给用户处理。
+       */
+      return failCorruptFile(root, jsonFile, err, raw);
+    }
+    currentRevision = current.revision;
+    if (
+      expectedRevision !== undefined &&
+      currentRevision !== expectedRevision
+    ) {
+      throw new RevisionConflictError(currentRevision, current.updatedAt);
     }
   } else if (
     expectedRevision !== undefined &&
