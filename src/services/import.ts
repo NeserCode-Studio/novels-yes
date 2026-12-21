@@ -1,7 +1,7 @@
 /**
  * 导入既有文稿：把外部 txt / md 拆成卡片写进某一章。
  *
- * 编码探测放在 Rust 侧（`fs_read_text_auto`）：JS 侧无 BOM 解码
+ * 编码探测放在 Rust 侧的 `import_pick_file`：JS 侧无 BOM 解码
  * GBK 需要整张映射表，自实现既容易错也不可能比 Rust 侧快。
  *
  * txt 与 md 的段落语义不同：txt 优先按空行分段、无空行时退回逐行；
@@ -51,9 +51,25 @@ export interface AutoReadResult {
   hadBom: boolean;
 }
 
-/** 读取文本并探测编码。 */
-export async function readTextAuto(path: string): Promise<AutoReadResult> {
-  return invoke<AutoReadResult>("fs_read_text_auto", { path });
+export interface ImportPickResult extends AutoReadResult {
+  path: string;
+  fileName: string;
+}
+
+/**
+ * 弹出打开对话框并读取用户选中的 txt / md 文件。
+ *
+ * 路径、字节读取与编码探测都在 Rust 侧完成，前端只拿到解码后的文本。
+ * 用户取消时返回 null。
+ */
+export async function pickAndReadText(input: {
+  title: string;
+  filterName: string;
+}): Promise<ImportPickResult | null> {
+  return invoke<ImportPickResult | null>("import_pick_file", {
+    title: input.title,
+    filterName: input.filterName,
+  });
 }
 
 /**

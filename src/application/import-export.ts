@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
 import { AppError } from "./errors";
 import { requireRoot, requireWorkId } from "./helpers";
@@ -9,7 +8,7 @@ import {
   importFileName,
   importTitleFromPath,
   parseImportText,
-  readTextAuto,
+  pickAndReadText,
   saveImportSections,
   type ParsedImport,
 } from "@/services/import";
@@ -18,8 +17,13 @@ import {
   exportToFile,
   type ExportOptions,
 } from "@/services/export";
-import { createWork, loadWorkspace, saveWork } from "@/services/workspace";
+import { createWork, loadWorkspace, saveWork, saveWorkspace } from "@/services/workspace";
 import { loadChapter } from "@/services/chapter";
+import { moveToTrash, purgeFromTrash } from "@/services/trash";
+import { workDir } from "@/services/paths";
+import { createLogger } from "@/lib/logger";
+
+const log = createLogger("ImportExport");
 
 const PREVIEW_TTL_MS = 10 * 60 * 1000;
 
@@ -120,17 +124,15 @@ const importPreview = defineAppCommand({
   },
   async execute(input) {
     prunePreviews();
-    const selected = await openDialog({
-      multiple: false,
-      directory: false,
+    const selected = await pickAndReadText({
       title: "选择要导入的小说文件",
-      filters: [{ name: "Novel text", extensions: ["txt", "md"] }],
+      filterName: "Novel text",
     });
-    const path = Array.isArray(selected) ? selected[0] : selected;
-    if (!path) {
+    if (!selected) {
       throw new AppError("cancelled", "The user cancelled file selection.");
     }
-    const decoded = await readTextAuto(path);
+    const path = selected.path;
+    const decoded = selected;
     const parsed = parseImportText(path, decoded.content, {
       stripSectionNumbers: input.strip_section_numbers,
       autoParagraph: input.auto_paragraph,
@@ -140,7 +142,7 @@ const importPreview = defineAppCommand({
     previews.set(id, {
       expiresAt: Date.now() + PREVIEW_TTL_MS,
       path,
-      fileName: importFileName(path),
+      fileName: selected.fileName || importFileName(path),
       title,
       parsed,
     });
@@ -216,8 +218,7 @@ const importCommit = defineAppCommand({
       if (!chapter) {
         throw new AppError("not_found", "The target chapter was not found.");
       }
-      previews.delete(input.preview_id);
-      return saveChapterCommand({
+      const saved = await saveChapterCommand({
         root,
         workId,
         chapter,
@@ -225,6 +226,8 @@ const importCommit = defineAppCommand({
         expectedRevision: input.expected_revision,
         source: "mcp",
       });
+      previews.delete(input.preview_id);
+      return saved;
     }
 
     const workspace = await loadWorkspace(root);
@@ -237,37 +240,71 @@ const importCommit = defineAppCommand({
       input.synopsis ?? preview.parsed.synopsis,
       input.auto_paragraph
     );
-    await saveWork(root, {
-      ...created.work,
-      synopsis: input.synopsis ?? preview.parsed.synopsis,
-      autoParagraph: input.auto_paragraph,
-    });
-    const outline = await saveImportSections(
-      root,
-      created.work.id,
-      preview.parsed.sections,
-      { front: "Front matter", untitled: "Untitled" },
-      {
-        volumes: preview.parsed.volumes,
-        onProgress: (progress) => {
-          context.progress.report({
-            progress: progress.done,
-            total: progress.total,
-            message: progress.title,
-          });
-        },
-      }
-    );
-    previews.delete(input.preview_id);
-    return {
-      work_id: created.work.id,
-      title,
-      sections: preview.parsed.sections.length,
-      cards: preview.parsed.cards.length,
-      outline,
-    };
+    try {
+      await saveWork(root, {
+        ...created.work,
+        synopsis: input.synopsis ?? preview.parsed.synopsis,
+        autoParagraph: input.auto_paragraph,
+      });
+      const outline = await saveImportSections(
+        root,
+        created.work.id,
+        preview.parsed.sections,
+        { front: "Front matter", untitled: "Untitled" },
+        {
+          volumes: preview.parsed.volumes,
+          onProgress: (progress) => {
+            context.progress.report({
+              progress: progress.done,
+              total: progress.total,
+              message: progress.title,
+            });
+          },
+        }
+      );
+      previews.delete(input.preview_id);
+      return {
+        work_id: created.work.id,
+        title,
+        sections: preview.parsed.sections.length,
+        cards: preview.parsed.cards.length,
+        outline,
+      };
+    } catch (err) {
+      await rollbackImportedWork(root, workspace, created.work.id, title);
+      throw err;
+    }
   },
 });
+
+/** 导入失败时移除半成品作品目录并恢复清单；预览保留供用户重试。 */
+async function rollbackImportedWork(
+  root: string,
+  previousWorkspace: Awaited<ReturnType<typeof loadWorkspace>>,
+  workId: string,
+  title: string
+): Promise<void> {
+  try {
+    const item = await moveToTrash(root, {
+      kind: "work",
+      originId: workId,
+      paths: [workDir(workId)],
+      title,
+      workId,
+    });
+    await purgeFromTrash(root, item.itemId);
+  } catch (err) {
+    log.warn("import rollback could not clear work directory", { workId, err });
+  }
+  try {
+    await saveWorkspace(root, previousWorkspace);
+  } catch (err) {
+    log.warn("import rollback could not restore workspace manifest", {
+      workId,
+      err,
+    });
+  }
+}
 
 const exportText = defineAppCommand({
   id: "novels_export_text",

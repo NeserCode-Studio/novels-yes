@@ -1,38 +1,217 @@
-//! 导出桥：把内容写到用户指定的**工作区之外**的位置。
+//! 导出 / 导入桥：与用户选定的系统文件对话框绑定。
 //!
-//! 与 `fs_bridge` 的关键区别：那条桥的作用域被刻意限制在工作区内
-//! （拒绝 `..` 逃逸与符号链接），因为它是应用读写自身数据的通道。
-//! 导出恰恰相反——用户要把成品放到自己的文档目录、U 盘或网盘同步目录，
-//! 目标由系统保存对话框给出，天然在应用控制之外。
+//! 与 `fs_bridge` 的关键区别：那条桥被限制在工作区之内，因为它是应用
+//! 读写自身数据的通道；导出与导入则面向工作区之外——用户要把成品放到
+//! 自己的文档目录、U 盘或网盘同步目录，目标由系统保存 / 打开对话框给出。
 //!
-//! 因此这里不做工作区校验，只要求：
-//! - 路径必须是绝对路径（相对路径的基准不确定，宁可拒绝）；
-//! - 父目录必须已存在（不代替用户建目录，避免写错位置时留下垃圾目录）；
-//! - 只写单个文件，不递归、不删除。
+//! 安全边界在于：**绝对路径只由 Rust 侧的系统对话框产生**，前端既不能
+//! 传任意绝对路径写入（旧的 `fs_write_export` 已移除），也不能让 Rust
+//! 读取任意绝对路径（旧的 `fs_read_text_auto` 已移除）。因此渲染进程即使
+//! 被注入脚本，也只能让「用户亲手选中的文件」发生读写，且仍受系统对话框
+//! 的可见确认约束。
 
 use std::fs;
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-/// 写入单个导出文件。成功返回实际字节数。
+use serde::Serialize;
+use tauri_plugin_dialog::DialogExt;
+
+static EXPORT_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// 导出成功后的结果。`path` 仅用于界面展示，不参与后续写入。
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportSaveResult {
+    pub path: String,
+    pub bytes: u64,
+}
+
+/// 导入选中文件后读取到的内容。
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportPickResult {
+    /// 用户选中的文件路径，用于界面展示与标题推导。
+    pub path: String,
+    pub file_name: String,
+    pub content: String,
+    /// 实际编码：`utf-8` / `utf-8-bom` / `gb18030`。
+    pub encoding: String,
+    pub had_bom: bool,
+}
+
+/// 弹出保存对话框并写入导出文本。
+///
+/// 返回 `Ok(None)` 表示用户取消。`format` 只接受 `txt` / `md`，
+/// 过滤器的扩展名由它决定，不接受前端任意扩展名。
 #[tauri::command]
-pub fn fs_write_export(path: String, content: String) -> Result<u64, String> {
-    let target = PathBuf::from(&path);
+pub async fn export_save_file(
+    app: tauri::AppHandle,
+    title: String,
+    file_name: String,
+    content: String,
+    format: String,
+) -> Result<Option<ExportSaveResult>, String> {
+    let (filter_name, extension) = match format.as_str() {
+        "md" => ("Markdown", "md"),
+        "txt" => ("Text", "txt"),
+        other => return Err(format!("unsupported export format: {}", other)),
+    };
+    let suggested = sanitize_default_name(&file_name, extension);
+    let picked = app
+        .dialog()
+        .file()
+        .set_title(title)
+        .set_file_name(suggested)
+        .add_filter(filter_name, &[extension])
+        .blocking_save_file();
+    let Some(file) = picked else {
+        return Ok(None);
+    };
+    let target = file
+        .into_path()
+        .map_err(|e| format!("export path is not a local file: {}", e))?;
+    let bytes = write_export_to(&target, &content)?;
+    Ok(Some(ExportSaveResult {
+        path: target.to_string_lossy().into_owned(),
+        bytes,
+    }))
+}
+
+/// 弹出打开对话框并读取所选 txt / md 文件。
+///
+/// 返回 `Ok(None)` 表示用户取消。编码探测与字节读取都在 Rust 侧完成，
+/// 前端只拿到解码后的文本，不接触文件路径对应的任意读写能力。
+#[tauri::command]
+pub async fn import_pick_file(
+    app: tauri::AppHandle,
+    title: String,
+    filter_name: String,
+) -> Result<Option<ImportPickResult>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title(title)
+        .add_filter(filter_name, &["txt", "md"])
+        .blocking_pick_file();
+    let Some(file) = picked else {
+        return Ok(None);
+    };
+    let path = file
+        .into_path()
+        .map_err(|e| format!("import path is not a local file: {}", e))?;
+    let display = path.to_string_lossy().into_owned();
+    let bytes = fs::read(&path).map_err(|e| format!("read failed: {} ({})", display, e))?;
+    let read = read_bytes_auto(bytes).map_err(|e| format!("{} ({})", e, display))?;
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| display.clone());
+    Ok(Some(ImportPickResult {
+        path: display,
+        file_name,
+        content: read.content,
+        encoding: read.encoding,
+        had_bom: read.had_bom,
+    }))
+}
+
+/// 默认文件名只保留最后一段并限制长度，避免把路径分隔符带进对话框。
+fn sanitize_default_name(file_name: &str, extension: &str) -> String {
+    let base = file_name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(file_name)
+        .trim()
+        .trim_end_matches(['.', ' ']);
+    let base = if base.is_empty() { "novel" } else { base };
+    let truncated: String = base.chars().take(120).collect();
+    if truncated.to_ascii_lowercase().ends_with(&format!(".{}", extension)) {
+        truncated
+    } else {
+        format!("{}.{}", truncated, extension)
+    }
+}
+
+/// 写入单个导出文件并返回字节数。
+///
+/// 只允许写入已存在的父目录，不代替用户创建目录；目标不能是目录；
+/// 换行风格由前端拼接时决定，这里按字节原样写入，不做平台转换。
+/// 采用同目录临时文件 + sync_all + rename，崩溃时不会留下半截文件；
+/// `pub(crate)` 供测试直接调用（系统对话框无法在单元测试中弹出）。
+pub(crate) fn write_export_to(target: &Path, content: &str) -> Result<u64, String> {
+    let display = target.to_string_lossy();
     if !target.is_absolute() {
-        return Err(format!("export path must be absolute: {}", path));
+        return Err(format!("export path must be absolute: {}", display));
     }
     match target.parent() {
         Some(dir) if dir.is_dir() => {}
-        Some(dir) => return Err(format!("export directory does not exist: {:?}", dir)),
+        Some(dir) => {
+            return Err(format!(
+                "export directory does not exist: {}",
+                dir.display()
+            ))
+        }
         None => return Err("export path has no parent".into()),
     }
-    // 目标是已存在的目录：直接写会失败，给出更明确的提示。
     if target.is_dir() {
-        return Err(format!("export target is a directory: {}", path));
+        return Err(format!("export target is a directory: {}", display));
     }
-    // 换行风格由前端拼接时决定，这里按字节原样写入，不做平台转换。
     let bytes = content.as_bytes();
-    fs::write(&target, bytes).map_err(|e| format!("export write failed: {} ({})", path, e))?;
+    atomic_write_external(target, bytes)
+        .map_err(|e| format!("export write failed: {} ({})", display, e))?;
     Ok(bytes.len() as u64)
+}
+
+fn atomic_write_external(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no parent"))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?
+        .to_string_lossy()
+        .into_owned();
+    let seq = EXPORT_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temp: PathBuf = parent.join(format!(
+        ".{}.tmp-{}-{}",
+        name,
+        std::process::id(),
+        seq
+    ));
+
+    let result = (|| -> io::Result<()> {
+        let mut file = fs::File::create(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        match fs::rename(&temp, path) {
+            Ok(()) => Ok(()),
+            Err(first) => {
+                if path.exists() {
+                    fs::remove_file(path)?;
+                    fs::rename(&temp, path).map_err(|_| first)
+                } else {
+                    Err(first)
+                }
+            }
+        }
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+#[derive(Debug)]
+pub struct AutoReadResult {
+    pub content: String,
+    /// 实际编码：`utf-8` / `utf-8-bom` / `gb18030`。
+    pub encoding: String,
+    /// 是否检测到 BOM 并已剥离。
+    pub had_bom: bool,
 }
 
 /// 以 UTF-8 读取任意文本文件，返回内容与实际使用的编码名。
@@ -48,22 +227,6 @@ pub fn fs_write_export(path: String, content: String) -> Result<u64, String> {
 ///
 /// 两者都不成立时返回错误而不是猜：宁可告诉用户"无法识别编码"，
 /// 也不要静默产出一堆替换字符让用户去逐字校对。
-#[tauri::command]
-pub fn fs_read_text_auto(path: String) -> Result<AutoReadResult, String> {
-    let bytes = fs::read(&path).map_err(|e| format!("read failed: {} ({})", path, e))?;
-    read_bytes_auto(bytes).map_err(|e| format!("{} ({})", e, path))
-}
-
-#[derive(serde::Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct AutoReadResult {
-    pub content: String,
-    /// 实际编码：`utf-8` / `utf-8-bom` / `gb18030`。
-    pub encoding: String,
-    /// 是否检测到 BOM 并已剥离。
-    pub had_bom: bool,
-}
-
 fn read_bytes_auto(bytes: Vec<u8>) -> Result<AutoReadResult, String> {
     // 1) UTF-8 BOM
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
@@ -182,6 +345,17 @@ fn detect_cjk_legacy(bytes: &[u8]) -> &'static str {
 mod tests {
     use super::*;
 
+    fn unique_export_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "novels-yes-export-test-{}-{}-{}",
+            label,
+            std::process::id(),
+            EXPORT_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
     #[test]
     fn detects_gbk_like_bytes() {
         /* "中文" 的 GBK 编码：0xD6 0xD0 0xCE 0xC4。 */
@@ -204,36 +378,66 @@ mod tests {
 
     #[test]
     fn rejects_relative_path() {
-        assert!(fs_write_export("out.txt".into(), "x".into()).is_err());
+        assert!(write_export_to(Path::new("out.txt"), "x").is_err());
     }
 
     #[test]
     fn rejects_missing_directory() {
         let p = std::env::temp_dir().join("novels-yes-no-such-dir-xyz/out.txt");
-        assert!(fs_write_export(p.to_string_lossy().into(), "x".into()).is_err());
+        assert!(write_export_to(&p, "x").is_err());
+    }
+
+    #[test]
+    fn rejects_directory_target() {
+        let dir = unique_export_dir("target-is-dir");
+        assert!(write_export_to(&dir, "x").is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn writes_file_and_returns_size() {
-        let dir = std::env::temp_dir().join("novels-yes-export-test");
-        fs::create_dir_all(&dir).unwrap();
+        let dir = unique_export_dir("size");
         let p = dir.join("out.txt");
-        let n = fs_write_export(p.to_string_lossy().into(), "\u{4f60}\u{597d}".into()).unwrap();
+        let n = write_export_to(&p, "\u{4f60}\u{597d}").unwrap();
         // 两个汉字在 UTF-8 下各占 3 字节。
         assert_eq!(n, 6);
         assert_eq!(fs::read_to_string(&p).unwrap(), "\u{4f60}\u{597d}");
-        let _ = fs::remove_file(&p);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn writes_crlf_verbatim() {
-        let dir = std::env::temp_dir().join("novels-yes-export-test");
-        fs::create_dir_all(&dir).unwrap();
+        let dir = unique_export_dir("crlf");
         let p = dir.join("crlf.txt");
-        fs_write_export(p.to_string_lossy().into(), "a\r\nb".into()).unwrap();
+        write_export_to(&p, "a\r\nb").unwrap();
         // 换行风格必须原样保留，不能被平台改写。
         assert_eq!(fs::read_to_string(&p).unwrap(), "a\r\nb");
-        let _ = fs::remove_file(&p);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn overwrites_existing_file_without_leaving_temp_files() {
+        let dir = unique_export_dir("overwrite");
+        let p = dir.join("out.txt");
+        write_export_to(&p, "first").unwrap();
+        write_export_to(&p, "second").unwrap();
+        assert_eq!(fs::read_to_string(&p).unwrap(), "second");
+        let leftovers = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .count();
+        assert_eq!(leftovers, 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitize_default_name_strips_separators_and_appends_extension() {
+        assert_eq!(sanitize_default_name("我的小说", "txt"), "我的小说.txt");
+        assert_eq!(sanitize_default_name("a/b/c.md", "md"), "c.md");
+        assert_eq!(sanitize_default_name("", "txt"), "novel.txt");
+        assert_eq!(sanitize_default_name("name.", "md"), "name.md");
+        assert_eq!(sanitize_default_name("name.txt", "md"), "name.txt.md");
     }
 
     #[test]

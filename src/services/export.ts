@@ -10,7 +10,6 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import { save } from "@tauri-apps/plugin-dialog";
 
 import { createFs, joinRel } from "./fs";
 import { cardsToText } from "./chapter";
@@ -156,6 +155,8 @@ export async function buildExportText(
 
 /**
  * 弹出保存对话框并写入。
+ *
+ * 路径只由 Rust 侧的系统对话框产生，前端不接触绝对路径写入。
  * @returns 写入的路径；用户取消时返回 null。
  */
 export async function exportToFile(
@@ -167,18 +168,16 @@ export async function exportToFile(
 ): Promise<string | null> {
   const text = await buildExportText(root, workId, opts, onlyChapterId);
   const extension = opts.format === "md" ? "md" : "txt";
-  const target = await save({
-    title: defaultName,
-    defaultPath: `${defaultName}.${extension}`,
-    filters: [
-      {
-        name: opts.format === "md" ? "Markdown" : "Text",
-        extensions: [extension],
-      },
-    ],
-  });
-  if (!target) return null;
-  await invoke("fs_write_export", { path: target, content: text });
-  log.info("export written", { path: target, chars: text.length });
-  return target;
+  const result = await invoke<{ path: string; bytes: number } | null>(
+    "export_save_file",
+    {
+      title: defaultName,
+      fileName: `${defaultName}.${extension}`,
+      content: text,
+      format: opts.format,
+    }
+  );
+  if (!result) return null;
+  log.info("export written", { path: result.path, bytes: result.bytes });
+  return result.path;
 }

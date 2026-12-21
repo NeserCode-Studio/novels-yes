@@ -11,11 +11,6 @@ use tauri::{
 };
 
 #[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
-}
-
-#[tauri::command]
 fn open_devtools(app: tauri::AppHandle) -> Result<(), String> {
     app.get_webview_window("main")
         .ok_or_else(|| "Main window not found".to_string())?
@@ -59,7 +54,7 @@ pub fn run() {
 
             TrayIconBuilder::new()
                 .icon(icon)
-                .tooltip("App Template")
+                .tooltip("novels-yes")
                 .on_tray_icon_event(|tray, event| {
                     let (rx, ry, rw, is_right) = match event {
                         TrayIconEvent::Click {
@@ -98,13 +93,17 @@ pub fn run() {
                 .build(app)?;
             Ok(())
         })
+        /*
+         * 只保留实际用到的插件：
+         * - opener：关于页与 AI 设置里的外部链接，以及「在文件管理器中显示工作区」；
+         * - dialog：导出保存 / 导入打开对话框（由 export_bridge 的 Rust 命令调用）；
+         * - http：zhuque_ai 使用它的 reqwest 客户端发请求，不在 WebView 侧暴露。
+         * shell 与 fs 已无任何使用方（导出 / 导入桥不再走 WebView 直写 / 直读）。
+         */
         .plugin(tauri_plugin_http::init())
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![
-            greet,
             open_devtools,
             font_bridge::system_fonts_list,
             fs_bridge::fs_read_text,
@@ -117,8 +116,8 @@ pub fn run() {
             fs_bridge::fs_stat,
             fs_bridge::workspace_delete,
             fs_bridge::workspace_migrate,
-            export_bridge::fs_write_export,
-            export_bridge::fs_read_text_auto,
+            export_bridge::export_save_file,
+            export_bridge::import_pick_file,
             mcp::runtime::mcp_start,
             mcp::runtime::mcp_stop,
             mcp::runtime::mcp_status,

@@ -5,47 +5,20 @@
   "windows": ["main", "tray"],
   "permissions": [
     "core:app:default",
-    "shell:allow-open",
-    "core:window:allow-get-all-windows",
+    "core:event:default",
     "core:window:default",
-    "core:window:allow-request-user-attention",
     "core:window:allow-show",
     "core:window:allow-hide",
     "core:window:allow-set-always-on-top",
-    "core:window:allow-set-always-on-bottom",
     "core:window:allow-minimize",
     "core:window:allow-unminimize",
     "core:window:allow-maximize",
     "core:window:allow-unmaximize",
     "core:window:allow-close",
     "core:window:allow-start-dragging",
-    "core:window:allow-is-focused",
     "core:window:allow-set-focus",
     "core:window:allow-set-position",
     "core:window:allow-set-size",
-    "core:window:allow-is-visible",
-    "core:app:allow-default-window-icon",
-    "core:event:default",
-    {
-      "identifier": "http:default",
-      "allow": [
-        {
-          "url": "https://*.tauri.app"
-        }
-      ],
-      "deny": [
-        {
-          "url": "https://private.tauri.app"
-        }
-      ]
-    },
-    "shell:default",
-    "http:default",
-    "core:tray:default",
-    "core:tray:allow-new",
-    "core:resources:default",
-    "core:resources:allow-close",
-    "dialog:default",
     "dialog:allow-open",
     "opener:allow-reveal-item-in-dir",
     {
@@ -58,19 +31,6 @@
           "url": "https://tauri.app/"
         }
       ]
-    },
-    "fs:default",
-    "fs:allow-read-text-file",
-    "fs:allow-write-text-file",
-    "fs:allow-read-file",
-    "fs:allow-write-file",
-    "fs:allow-read-dir",
-    "fs:allow-mkdir",
-    "fs:allow-remove",
-    "fs:allow-rename",
-    "fs:allow-exists",
-    "fs:allow-stat",
-    "fs:allow-appdata-read",
-    "fs:allow-appdata-write"
+    }
   ]
 }

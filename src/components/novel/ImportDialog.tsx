@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { FileText, FileUp, Loader2, RotateCcw, Settings2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -27,7 +26,7 @@ import {
   importFileName,
   importTitleFromPath,
   parseImportText,
-  readTextAuto,
+  pickAndReadText,
   type ParsedImport,
 } from "@/services/import";
 
@@ -143,34 +142,26 @@ export default function ImportDialog({
     if (reading || confirming) return;
     setError(null);
     try {
-      const selected = await openDialog({
-        directory: false,
-        multiple: false,
-        title: t("Import.chooseTitle"),
-        filters: [
-          {
-            name: t("Import.filter"),
-            extensions: ["txt", "md"],
-          },
-        ],
-      });
-      if (!selected || Array.isArray(selected)) return;
-
       setReading(true);
       setPreview(null);
-      const decoded = await readTextAuto(selected);
-      const parsed = parseImportText(selected, decoded.content, {
+      const selected = await pickAndReadText({
+        title: t("Import.chooseTitle"),
+        filterName: t("Import.filter"),
+      });
+      if (!selected) return;
+
+      const parsed = parseImportText(selected.path, selected.content, {
         stripSectionNumbers,
         autoParagraph,
       });
-      setRawText(decoded.content);
+      setRawText(selected.content);
       setPreview({
         ...parsed,
-        path: selected,
-        fileName: importFileName(selected),
-        encoding: decoded.encoding,
-        hadBom: decoded.hadBom,
-        title: importTitleFromPath(selected),
+        path: selected.path,
+        fileName: selected.fileName || importFileName(selected.path),
+        encoding: selected.encoding,
+        hadBom: selected.hadBom,
+        title: importTitleFromPath(selected.path),
         autoParagraph,
       });
     } catch (err) {
