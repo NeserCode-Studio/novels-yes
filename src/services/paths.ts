@@ -135,6 +135,11 @@ export function codexLegacyBackupDir(): string {
   return joinRel(CODEX_DIR, "legacy-backup");
 }
 
+/** V2 迁移完成标记：落在工作区内，不随浏览器存储清除而丢失。 */
+export function codexV2MarkerFile(): string {
+  return joinRel(CODEX_DIR, "v2-migrated.json");
+}
+
 /** 回收站目录（工作区内）。 */
 export function trashDir(): string {
   return TRASH_DIR;

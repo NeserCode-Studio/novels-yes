@@ -12,14 +12,22 @@ import { invoke } from "@tauri-apps/api/core";
 import { createFs } from "./fs";
 import { joinRel } from "./fs";
 import { moveToTrash } from "./trash";
-import { loadOutline, reconcileChapterIds, saveOutline } from "./outline";
+import {
+  loadOutline,
+  nextOrder,
+  reconcileChapterIds,
+  saveOutlineUnlocked,
+} from "./outline";
+import { withKeyedLock, workLockKey, workspaceLockKey } from "@/application/locks";
 import { corruptDataError, failCorruptFile } from "./data-integrity";
 import { isAppError } from "@/application/errors";
 import { workspaceFile, workMetaFile, workDir, WORKS_DIR } from "./paths";
 import {
   chapterSchema,
+  outlineNodeSchema,
   workspaceSchema,
   type Outline,
+  type OutlineNode,
   type Workspace,
   workSchema,
   type Work,
@@ -443,6 +451,10 @@ export async function scanWorkspaceReadOnly(
  * 只是让它跟上，而不是反过来推断意图。
  */
 export async function scanAndRepair(root: string): Promise<ScanReport> {
+  return withKeyedLock(workspaceLockKey(root), () => scanAndRepairUnlocked(root));
+}
+
+async function scanAndRepairUnlocked(root: string): Promise<ScanReport> {
   const fs2 = createFs(root);
   const ws = await loadWorkspace(root);
   const report: ScanReport = {
@@ -547,8 +559,12 @@ async function scanWorkOutlines(
 ): Promise<void> {
   for (const workId of workIds) {
     try {
-      const outline = await loadOutline(root, workId);
-      const aligned = await reconcileChapterIds(root, workId, outline);
+      /* reconcileChapterIds 自带 work lock 并在锁内重读、备份后写盘。 */
+      const aligned = await reconcileChapterIds(root, workId);
+      const adopted = await withKeyedLock(workLockKey(root, workId), () =>
+        adoptChapterFilesUnlocked(root, workId)
+      );
+      if (adopted) report.recoveredChapters.push({ workId, count: adopted });
 
       const fs2 = createFs(root);
       let files: string[] = [];
@@ -562,12 +578,6 @@ async function scanWorkOutlines(
           .filter((f) => f.endsWith(".json"))
           .map((f) => f.slice(0, -".json".length))
       );
-
-      const claimed = new Set(
-        aligned.nodes
-          .filter((n) => n.type === "chapter" && diskIds.has(n.id))
-          .map((n) => n.id)
-      );
       const dangling = aligned.nodes.filter(
         (n) => n.type === "chapter" && !diskIds.has(n.id)
       );
@@ -578,13 +588,7 @@ async function scanWorkOutlines(
          * 比"有个空章节"糟得多。
          */
         report.danglingChapters.push({ workId, count: dangling.length });
-        continue;
       }
-
-      const free = [...diskIds].filter((id) => !claimed.has(id));
-      if (!free.length) continue;
-      const restored = await adoptChapterFiles(root, workId, aligned, free);
-      if (restored) report.recoveredChapters.push({ workId, count: restored });
     } catch (err) {
       log.warn("scan: outline reconcile failed", { workId, err });
       if (isAppError(err) && err.code === "data_corrupt") {
@@ -604,48 +608,93 @@ async function scanWorkOutlines(
   }
 }
 
-/** 为盘面上无人认领的章文件补建结构树节点（挂为游离章）。 */
-async function adoptChapterFiles(
+/**
+ * 为盘面上无人认领的章文件补建结构树节点（挂为游离章）。
+ *
+ * 整个读-改-写在 work lock 内完成并重新读取 outline，避免覆盖并发写入；
+ * 无法解析的章文件不伪造默认标题，直接跳过。
+ */
+async function adoptChapterFilesUnlocked(
   root: string,
-  workId: string,
-  outline: Outline,
-  free: string[]
+  workId: string
 ): Promise<number> {
   const fs2 = createFs(root);
-  const now = Date.now();
-  const nodes = [...outline.nodes];
-  let added = 0;
+  let files: string[] = [];
+  try {
+    files = await fs2.readDir(joinRel("works", workId, "chapters"));
+  } catch {
+    return 0;
+  }
+  const diskIds = files
+    .filter((f) => f.endsWith(".json"))
+    .map((f) => f.slice(0, -".json".length));
+  if (!diskIds.length) return 0;
+
+  const outline = await loadOutline(root, workId);
+  const chapterNodeIds = new Set(
+    outline.nodes.filter((n) => n.type === "chapter").map((n) => n.id)
+  );
+  const free = diskIds.filter((id) => !chapterNodeIds.has(id));
+  if (!free.length) return 0;
+
+  const dangling = outline.nodes.filter(
+    (n) => n.type === "chapter" && !diskIds.includes(n.id)
+  );
+  if (dangling.length) {
+    /*
+     * 有尚未对齐的章节点时不补游离章：其中可能正有等待 reconcile 的
+     * 历史遗留（时间戳配对失败或歧义），贸然补节点会制造重复入口。
+     */
+    return 0;
+  }
+
+  const parsed: { chapter: ReturnType<typeof chapterSchema.parse> }[] = [];
   for (const id of free) {
     try {
       const raw = await fs2.readText(
         joinRel("works", workId, "chapters", id + ".json")
       );
-      const parsed = chapterSchema.safeParse(JSON.parse(raw));
-      /* 时间取自文件本身，恢复后的排序才和写作顺序一致。 */
-      const createdAt = parsed.success ? parsed.data.createdAt : now;
-      nodes.push({
-        id,
-        type: "chapter",
-        title: parsed.success ? parsed.data.title : "Chapter",
-        parentId: null,
-        order: nodes.length,
-        status: "draft",
-        synopsis: "",
-        preface: "",
-        plotSummary: "",
-        collapsed: false,
-        createdAt,
-        updatedAt: createdAt,
-      });
-      added++;
+      const result = chapterSchema.safeParse(JSON.parse(raw));
+      if (!result.success) {
+        log.warn("scan: chapter file invalid, skipped", { workId, id });
+        continue;
+      }
+      parsed.push({ chapter: result.data });
     } catch (err) {
       log.warn("scan: chapter file unreadable, skipped", { workId, id, err });
     }
   }
-  if (!added) return 0;
-  await saveOutline(root, workId, { nodes });
-  log.info("scan: chapter nodes adopted", { workId, count: added });
-  return added;
+  if (!parsed.length) return 0;
+
+  /* 按写作时间排序，恢复后的顺序才和写作顺序一致。 */
+  parsed.sort(
+    (left, right) =>
+      left.chapter.createdAt - right.chapter.createdAt ||
+      left.chapter.id.localeCompare(right.chapter.id)
+  );
+
+  let next: Outline = outline;
+  for (const { chapter } of parsed) {
+    const createdAt = chapter.createdAt;
+    const node: OutlineNode = outlineNodeSchema.parse({
+      id: chapter.id,
+      type: "chapter",
+      title: chapter.title,
+      parentId: null,
+      order: nextOrder(next, null),
+      status: "draft",
+      synopsis: "",
+      preface: "",
+      plotSummary: "",
+      collapsed: false,
+      createdAt,
+      updatedAt: Math.max(createdAt, chapter.updatedAt),
+    });
+    next = { nodes: [...next.nodes, node] };
+  }
+  await saveOutlineUnlocked(root, workId, next);
+  log.info("scan: chapter nodes adopted", { workId, count: parsed.length });
+  return parsed.length;
 }
 
 /**

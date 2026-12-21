@@ -5,6 +5,10 @@
  *   卡片数组 鈫? 生成 txt 视图 鈫? 落盘 chapters/<id>.json + texts/<id>.txt
  */
 
+import {
+  chapterIndexLockKey,
+  withKeyedLock,
+} from "@/application/locks";
 import { createFs, joinRel } from "./fs";
 import {
   chapterFile,
@@ -12,7 +16,7 @@ import {
   chapterTextFile,
   zhuqueDetectionFile,
 } from "./paths";
-import { failCorruptFile } from "./data-integrity";
+import { backupCorruptFile, failCorruptFile } from "./data-integrity";
 import {
   cardSchema,
   chapterIndexSchema,
@@ -21,11 +25,16 @@ import {
   type Card,
   type ChapterMeta,
 } from "@/shared/schema";
-import { createLogger } from "@/lib/logger";
-import { paragraphsFromText } from "@/lib/chinese-paragraphs";
 import { RevisionConflictError } from "@/application/errors";
+import { createLogger } from "@/lib/logger";
+import { notifyDataInvalidated } from "@/lib/data-events";
+import { paragraphsFromText } from "@/lib/chinese-paragraphs";
+import { mapWithConcurrency } from "@/lib/concurrency";
 
 const log = createLogger("ChapterService");
+
+/** 章元信息扫描的并发上限：IO 密集，但避免一次打开过多文件。 */
+const META_SCAN_BATCH = 8;
 
 /** 由 cards 生成纯文本：每张卡片一行，空卡也是一行。 */
 export function cardsToText(cards: Card[]): string {
@@ -83,18 +92,38 @@ function chapterMetaLoadKey(root: string, workId: string): string {
   return `${root}\u0000${workId}`;
 }
 
+interface ChapterIndexSnapshot {
+  chapters: Record<string, ChapterMeta>;
+  sources?: Record<string, { size: number; modified: number }>;
+}
+
+/**
+ * 读取章节索引；文件不存在返回 null。
+ *
+ * 索引是派生缓存：损坏时不阻断阅读，但先把坏文件备份下来再返回 null，
+ * 让调用方按磁盘重建，避免原内容被无痕覆盖。
+ */
 async function readChapterIndex(
   root: string,
-  workId: string
-): Promise<Record<string, ChapterMeta> | null> {
+  workId: string,
+  options: { backup?: boolean } = {}
+): Promise<ChapterIndexSnapshot | null> {
   const fs2 = createFs(root);
   const file = chapterIndexFile(workId);
   if (!(await fs2.exists(file))) return null;
+  const raw = await fs2.readText(file);
   try {
-    return chapterIndexSchema.parse(JSON.parse(await fs2.readText(file)))
-      .chapters;
+    const parsed = chapterIndexSchema.parse(JSON.parse(raw));
+    return { chapters: parsed.chapters, sources: parsed.sources };
   } catch (err) {
-    log.warn("chapter index unreadable, rebuilding", { workId, err });
+    if (options.backup !== false) {
+      const backup = await backupCorruptFile(root, file, raw);
+      log.warn("chapter index unreadable, rebuilding", {
+        workId,
+        backup,
+        err,
+      });
+    }
     return null;
   }
 }
@@ -102,26 +131,41 @@ async function readChapterIndex(
 async function writeChapterIndex(
   root: string,
   workId: string,
-  chapters: Record<string, ChapterMeta>
+  chapters: Record<string, ChapterMeta>,
+  sources?: Record<string, { size: number; modified: number }>
 ): Promise<void> {
   const fs2 = createFs(root);
-  const index = chapterIndexSchema.parse({ chapters });
+  const index = chapterIndexSchema.parse({ chapters, sources });
   await fs2.writeText(chapterIndexFile(workId), JSON.stringify(index, null, 2));
+}
+
+async function withChapterIndexLock<T>(
+  root: string,
+  workId: string,
+  operation: () => Promise<T>
+): Promise<T> {
+  return withKeyedLock(chapterIndexLockKey(root, workId), operation);
 }
 
 async function updateChapterIndexEntry(
   root: string,
   workId: string,
-  meta: ChapterMeta & { id: string }
+  meta: ChapterMeta & { id: string },
+  source?: { size: number; modified: number }
 ): Promise<void> {
-  const chapters = await readChapterIndex(root, workId);
-  if (!chapters) return;
-  chapters[meta.id] = {
-    title: meta.title,
-    updatedAt: meta.updatedAt,
-    words: meta.words,
-  };
-  await writeChapterIndex(root, workId, chapters);
+  await withChapterIndexLock(root, workId, async () => {
+    const snapshot = await readChapterIndex(root, workId);
+    if (!snapshot) return;
+    const chapters = { ...snapshot.chapters };
+    chapters[meta.id] = {
+      title: meta.title,
+      updatedAt: meta.updatedAt,
+      words: meta.words,
+    };
+    const sources = source ? { ...(snapshot.sources ?? {}) } : snapshot.sources;
+    if (source && sources) sources[meta.id] = source;
+    await writeChapterIndex(root, workId, chapters, sources);
+  });
 }
 
 /** 从索引中移除若干章；批量删除结构时避免下次打开触发全量重建。 */
@@ -131,16 +175,31 @@ export async function removeChapterIndexEntries(
   chapterIds: string[]
 ): Promise<void> {
   if (!chapterIds.length) return;
-  const chapters = await readChapterIndex(root, workId);
-  if (!chapters) return;
-  let changed = false;
-  for (const chapterId of chapterIds) {
-    if (chapters[chapterId]) {
-      delete chapters[chapterId];
-      changed = true;
+  await withChapterIndexLock(root, workId, async () => {
+    const snapshot = await readChapterIndex(root, workId);
+    if (!snapshot) return;
+    const chapters = { ...snapshot.chapters };
+    const sources = snapshot.sources ? { ...snapshot.sources } : undefined;
+    let changed = false;
+    for (const chapterId of chapterIds) {
+      if (chapters[chapterId]) {
+        delete chapters[chapterId];
+        changed = true;
+      }
+      if (sources && sources[chapterId]) {
+        delete sources[chapterId];
+        changed = true;
+      }
     }
-  }
-  if (changed) await writeChapterIndex(root, workId, chapters);
+    if (changed) {
+      await writeChapterIndex(
+        root,
+        workId,
+        chapters,
+        sources && Object.keys(sources).length ? sources : undefined
+      );
+    }
+  });
 }
 
 /** 新建空章。 */
@@ -207,7 +266,10 @@ export async function saveChapter(
   const fs2 = createFs(root);
   const now = Date.now();
   const jsonFile = chapterFile(workId, chapter.id);
+  const textFile = chapterTextFile(workId, chapter.id);
   let currentRevision = chapter.revision;
+  let previousText: string | null = null;
+  let previousCards: Card[] | null = null;
   if (await fs2.exists(jsonFile)) {
     const raw = await fs2.readText(jsonFile);
     let current: Chapter;
@@ -221,6 +283,8 @@ export async function saveChapter(
       return failCorruptFile(root, jsonFile, err, raw);
     }
     currentRevision = current.revision;
+    previousCards = current.cards;
+    previousText = cardsToText(current.cards);
     if (
       expectedRevision !== undefined &&
       currentRevision !== expectedRevision
@@ -239,13 +303,18 @@ export async function saveChapter(
    * 上限由 HISTORY_LIMIT 控制，防止长章反复保存把章文件撑到不可接受的大小。
    */
   const history = [...(chapter.history ?? [])];
-  const meaningful = chapter.cards.some((c) => c.text.trim());
+  const meaningful = previousCards?.some((c) => c.text.trim()) ?? false;
   if (
     snapshot &&
     meaningful &&
-    !sameCards(history[history.length - 1]?.cards, chapter.cards)
+    previousCards &&
+    !sameCards(history[history.length - 1]?.cards, previousCards)
   ) {
-    history.push({ at: now, savedAt: chapter.updatedAt, cards: chapter.cards });
+    history.push({
+      at: now,
+      savedAt: chapter.updatedAt,
+      cards: previousCards,
+    });
     if (history.length > HISTORY_LIMIT)
       history.splice(0, history.length - HISTORY_LIMIT);
   }
@@ -259,19 +328,50 @@ export async function saveChapter(
   const json = JSON.stringify(validated, null, 2);
   const text = cardsToText(validated.cards);
   const serializedAt = performance.now();
-  await fs2.writeText(jsonFile, json);
+  /*
+   * 先写派生 txt，再原子替换权威 json。
+   *
+   * json 是唯一事实来源；若 txt 写失败，权威文件尚未改动，直接报错即可。
+   * 若 txt 已写而 json 替换失败，则把 txt 恢复为原内容，避免留下
+   * 一份与正文文件不一致的派生文本。
+   */
+  await fs2.writeText(textFile, text);
   const jsonWrittenAt = performance.now();
-  await fs2.writeText(chapterTextFile(workId, validated.id), text);
+  try {
+    await fs2.writeText(jsonFile, json);
+  } catch (writeErr) {
+    try {
+      if (previousText !== null) {
+        await fs2.writeText(textFile, previousText);
+      } else {
+        await fs2.remove(textFile);
+      }
+    } catch (rollbackErr) {
+      log.error("chapter text rollback failed", {
+        workId,
+        chapterId: validated.id,
+        rollbackErr,
+      });
+    }
+    throw writeErr;
+  }
   const textWrittenAt = performance.now();
   if (updateIndex) {
     try {
-      await updateChapterIndexEntry(root, workId, {
-        id: validated.id,
-        title: validated.title,
-        updatedAt: validated.updatedAt,
-        words: countWords(text),
-      });
+      const stat = await fs2.stat(jsonFile);
+      await updateChapterIndexEntry(
+        root,
+        workId,
+        {
+          id: validated.id,
+          title: validated.title,
+          updatedAt: validated.updatedAt,
+          words: countWords(text),
+        },
+        { size: stat.size, modified: stat.modified }
+      );
     } catch (err) {
+      /* 索引是派生缓存；写失败后由指纹校验在下次读取时触发重建。 */
       log.warn("chapter index update failed", {
         workId,
         chapterId: validated.id,
@@ -280,6 +380,15 @@ export async function saveChapter(
     }
   }
   const indexUpdatedAt = performance.now();
+  if (updateIndex) {
+    notifyDataInvalidated({
+      domains: ["chapters", "stats"],
+      root,
+      workId,
+      chapterId: validated.id,
+      source: "ui",
+    });
+  }
   log.info("chapter files written", {
     id: validated.id,
     cards: validated.cards.length,
@@ -443,10 +552,11 @@ export async function renameChapter(
   root: string,
   workId: string,
   chapter: Chapter,
-  title: string
+  title: string,
+  expectedRevision?: number
 ): Promise<Chapter> {
   const next: Chapter = { ...chapter, title, updatedAt: Date.now() };
-  return saveChapter(root, workId, next);
+  return saveChapter(root, workId, next, true, true, expectedRevision);
 }
 
 export interface ReparagraphProgress {
@@ -571,6 +681,13 @@ export async function deleteChapter(
   await fs2.remove(chapterTextFile(workId, chapterId));
   await fs2.remove(zhuqueDetectionFile(workId, chapterId));
   await removeChapterIndexEntries(root, workId, [chapterId]);
+  notifyDataInvalidated({
+    domains: ["chapters", "stats"],
+    root,
+    workId,
+    chapterId,
+    source: "ui",
+  });
   log.debug("chapter deleted", { id: chapterId });
 }
 
@@ -624,69 +741,101 @@ async function loadChapterMetasUncached(
   if (
     !force &&
     cached &&
-    Object.keys(cached).length === diskIds.length &&
-    diskIds.every((id) => Boolean(cached[id]))
+    cached.sources &&
+    Object.keys(cached.chapters).length === diskIds.length &&
+    diskIds.every((id) => Boolean(cached.chapters[id]))
   ) {
-    log.info("chapter index hit", {
-      workId,
-      chapters: diskIds.length,
-      ms: Math.round(performance.now() - startedAt),
-    });
-    return cached;
+    const fresh = await Promise.all(
+      jsonFiles.map(async (name) => {
+        const id = name.slice(0, -".json".length);
+        const stat = await fs2
+          .stat(joinRel("works", workId, "chapters", name))
+          .catch(() => null);
+        const source = cached.sources?.[id];
+        return (
+          stat !== null &&
+          source !== undefined &&
+          source.size === stat.size &&
+          source.modified === stat.modified
+        );
+      })
+    );
+    if (fresh.every(Boolean)) {
+      log.info("chapter index hit", {
+        workId,
+        chapters: diskIds.length,
+        ms: Math.round(performance.now() - startedAt),
+      });
+      return { ...cached.chapters };
+    }
   }
 
   const out: Record<string, ChapterMeta> = {};
+  const sources: Record<string, { size: number; modified: number }> = {};
   onProgress?.({
     phase: "scan",
     done: 0,
     total: jsonFiles.length,
   });
-  for (let index = 0; index < jsonFiles.length; index += 1) {
-    const name = jsonFiles[index];
-    try {
-      const parsed = chapterSchema.safeParse(
-        JSON.parse(
-          await fs2.readText(joinRel("works", workId, "chapters", name))
-        )
-      );
-      if (!parsed.success) {
-        log.warn("chapter meta: invalid", name);
-        onProgress?.({
-          phase: "scan",
-          done: index + 1,
-          total: jsonFiles.length,
-          chapterId: name.slice(0, -".json".length),
-        });
-        continue;
+  for (let start = 0; start < jsonFiles.length; start += META_SCAN_BATCH) {
+    const batch = jsonFiles.slice(start, start + META_SCAN_BATCH);
+    const results = await mapWithConcurrency(
+      batch,
+      META_SCAN_BATCH,
+      async (name) => {
+        const fallbackId = name.slice(0, -".json".length);
+        try {
+          const rel = joinRel("works", workId, "chapters", name);
+          const parsed = chapterSchema.safeParse(
+            JSON.parse(await fs2.readText(rel))
+          );
+          if (!parsed.success) {
+            log.warn("chapter meta: invalid", name);
+            return { id: fallbackId, meta: null, stat: null };
+          }
+          const stat = await fs2.stat(rel).catch(() => null);
+          return {
+            id: parsed.data.id,
+            meta: {
+              title: parsed.data.title,
+              updatedAt: parsed.data.updatedAt,
+              words: chapterWords(parsed.data),
+            } satisfies ChapterMeta,
+            stat,
+          };
+        } catch (err) {
+          log.warn("chapter meta: unreadable", name, err);
+          return { id: fallbackId, meta: null, stat: null };
+        }
       }
-      out[parsed.data.id] = {
-        title: parsed.data.title,
-        updatedAt: parsed.data.updatedAt,
-        words: chapterWords(parsed.data),
-      };
+    );
+    results.forEach((result, offset) => {
+      if (result.meta) {
+        out[result.id] = result.meta;
+        if (result.stat) {
+          sources[result.id] = {
+            size: result.stat.size,
+            modified: result.stat.modified,
+          };
+        }
+      }
       onProgress?.({
         phase: "scan",
-        done: index + 1,
+        done: start + offset + 1,
         total: jsonFiles.length,
-        chapterId: parsed.data.id,
-        title: parsed.data.title,
+        chapterId: result.id,
+        ...(result.meta ? { title: result.meta.title } : {}),
       });
-    } catch (err) {
-      log.warn("chapter meta: unreadable", name, err);
-      onProgress?.({
-        phase: "scan",
-        done: index + 1,
-        total: jsonFiles.length,
-        chapterId: name.slice(0, -".json".length),
-      });
-    }
+    });
   }
   onProgress?.({
     phase: "write",
     done: jsonFiles.length,
     total: jsonFiles.length,
   });
-  await writeChapterIndex(root, workId, out);
+  await withChapterIndexLock(root, workId, () =>
+    writeChapterIndex(root, workId, out, sources)
+  );
   log.info("chapter metas loaded", {
     workId,
     files: jsonFiles.length,
@@ -750,8 +899,9 @@ export async function loadChapterMeta(
   const startedAt = performance.now();
   const fs2 = createFs(root);
   try {
+    const rel = chapterFile(workId, chapterId);
     const parsed = chapterSchema.safeParse(
-      JSON.parse(await fs2.readText(chapterFile(workId, chapterId)))
+      JSON.parse(await fs2.readText(rel))
     );
     if (!parsed.success) {
       log.warn("chapter meta: invalid", chapterId);
@@ -762,6 +912,19 @@ export async function loadChapterMeta(
       updatedAt: parsed.data.updatedAt,
       words: chapterWords(parsed.data),
     };
+    const stat = await fs2.stat(rel).catch(() => null);
+    await updateChapterIndexEntry(
+      root,
+      workId,
+      { id: chapterId, ...meta },
+      stat ? { size: stat.size, modified: stat.modified } : undefined
+    ).catch((err) => {
+      log.warn("chapter meta index refresh failed", {
+        workId,
+        chapterId,
+        err,
+      });
+    });
     log.info("chapter meta loaded", {
       workId,
       chapterId,

@@ -194,10 +194,21 @@ export const chapterMetaSchema = z.object({
 
 export type ChapterMeta = z.infer<typeof chapterMetaSchema>;
 
+/** 章节索引项。 */
+export const chapterSourceSchema = z.object({
+  size: z.number().int().nonnegative(),
+  modified: z.number().int().nonnegative(),
+});
+
 /** 单部作品的章节索引。键是章 id，与 chapters/<id>.json 对应。 */
 export const chapterIndexSchema = z.object({
   version: z.number().int().default(1),
   chapters: z.record(idSchema, chapterMetaSchema),
+  /**
+   * 章文件指纹：缓存命中时逐项比对，避免索引陈旧时继续返回旧元信息。
+   * 旧索引没有这一项，首次读取会触发一次重建。
+   */
+  sources: z.record(idSchema, chapterSourceSchema).optional(),
 });
 
 export type ChapterIndex = z.infer<typeof chapterIndexSchema>;

@@ -29,10 +29,13 @@ import {
   codexRelationsFile,
   codexRootDir,
   codexTypesFile,
+  codexV2MarkerFile,
   WORKS_DIR,
   workDir,
 } from "../paths";
 import { createLogger } from "@/lib/logger";
+import { mapWithConcurrency } from "@/lib/concurrency";
+import { readStorageItem, writeStorageItem } from "@/lib/storage";
 import { loadWorkspace } from "../workspace";
 
 import {
@@ -73,8 +76,9 @@ const log = createLogger("CodexStore");
 export async function loadTypes(root: string): Promise<TypeConfig[]> {
   const fs2 = createFs(root);
   const file = codexTypesFile();
+  const exists = await fs2.exists(file);
   let stored: TypeConfig[] = [];
-  if (await fs2.exists(file)) {
+  if (exists) {
     try {
       stored = z
         .array(typeConfigSchema)
@@ -116,7 +120,11 @@ export async function loadTypes(root: string): Promise<TypeConfig[]> {
   }
 
   merged.sort((a, b) => a.order - b.order);
-  await saveTypes(root, merged);
+  /* 只在内容有变化时写盘：避免每次启动重写 types.json，
+   * 也避免并发加载时最后一个写入覆盖用户刚改的配置。 */
+  if (!exists || JSON.stringify(merged) !== JSON.stringify(stored)) {
+    await saveTypes(root, merged);
+  }
   return merged;
 }
 
@@ -274,14 +282,15 @@ export async function loadEntries(root: string): Promise<Entry[]> {
   const fs2 = createFs(root);
   const dir = codexEntriesDir();
   if (!(await fs2.exists(dir))) return [];
-  const names = await fs2.readDir(dir);
-  const out: Entry[] = [];
-  for (const name of names) {
-    if (!name.endsWith(".json")) continue;
-    const entry = await loadEntry(root, name.slice(0, -".json".length));
-    if (entry) out.push(entry);
-  }
-  return out.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"));
+  const names = (await fs2.readDir(dir)).filter((name) =>
+    name.endsWith(".json")
+  );
+  const loaded = await mapWithConcurrency(names, 8, (name) =>
+    loadEntry(root, name.slice(0, -".json".length))
+  );
+  return loaded
+    .filter((entry): entry is Entry => Boolean(entry))
+    .sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"));
 }
 
 /** 保存条目。 */
@@ -786,12 +795,38 @@ export interface MigrationReport {
   backedUp: boolean;
 }
 
-/** 迁移标记按工作区根路径存，避免每次启动重扫。 */
+/** 旧版浏览器存储标记：仅用于兼容旧版本的迁移状态。 */
 const V2_FLAG = "codex-v2-migrated:";
 
-/** 本工作区是否已完成 V2 迁移。 */
-export function isV2Migrated(root: string): boolean {
-  return localStorage.getItem(V2_FLAG + root) !== null;
+async function markV2Migrated(root: string): Promise<void> {
+  const fs2 = createFs(root);
+  await fs2.createDir(codexRootDir());
+  await fs2.writeText(
+    codexV2MarkerFile(),
+    JSON.stringify({ version: 2, migratedAt: Date.now() }, null, 2)
+  );
+  writeStorageItem(V2_FLAG + root, "1");
+}
+
+/** 本工作区是否已完成 V2 迁移（磁盘标记优先，兼容旧 localStorage 标记）。 */
+export async function isV2Migrated(root: string): Promise<boolean> {
+  const fs2 = createFs(root);
+  if (await fs2.exists(codexV2MarkerFile())) return true;
+  if (readStorageItem(V2_FLAG + root) !== null) {
+    try {
+      await markV2Migrated(root);
+    } catch (err) {
+      log.warn("codex v2 marker backfill failed", err);
+    }
+    return true;
+  }
+  return false;
+}
+
+async function ensureDefaultTypes(root: string): Promise<void> {
+  const fs2 = createFs(root);
+  if (await fs2.exists(codexTypesFile())) return;
+  await saveTypes(root, defaultBuiltinTypes());
 }
 
 /**
@@ -799,28 +834,44 @@ export function isV2Migrated(root: string): boolean {
  *
  * 顺序很要紧：**先备份，再改写**。备份失败就整个中止，
  * 宁可停在旧结构也不能在没有兜底的情况下动用户数据。
+ *
+ * 幂等：磁盘标记 `codex/v2-migrated.json` 存在时直接返回；如果条目本身
+ * 已是 V2（有 typeId），不重写条目、不重建关系、不覆盖 types.json。
+ * 旧 localStorage 标记只作为兼容入口。同一工作区的并发调用串行执行。
  */
+const migrationQueues = new Map<string, Promise<unknown>>();
+
 export async function migrateToV2(root: string): Promise<MigrationReport> {
+  const previous = migrationQueues.get(root) ?? Promise.resolve();
+  const run = previous
+    .catch(() => undefined)
+    .then(() => runMigrationToV2(root));
+  migrationQueues.set(root, run);
+  try {
+    return await run;
+  } finally {
+    if (migrationQueues.get(root) === run) migrationQueues.delete(root);
+  }
+}
+
+async function runMigrationToV2(root: string): Promise<MigrationReport> {
   const fs2 = createFs(root);
+  if (await fs2.exists(codexV2MarkerFile())) {
+    return { entries: 0, relations: 0, duplicates: [], backedUp: false };
+  }
   if (!(await fs2.exists(codexEntriesDir()))) {
     /* 没有旧数据：只把出厂类型落盘即可。 */
-    await saveTypes(root, defaultBuiltinTypes());
-    localStorage.setItem(V2_FLAG + root, "1");
+    await ensureDefaultTypes(root);
+    await markV2Migrated(root);
     return { entries: 0, relations: 0, duplicates: [], backedUp: false };
   }
 
-  /* 1. 备份旧结构。 */
-  const backedUp = await backupLegacy(root);
-  if (!backedUp) {
-    log.error("codex v2 migration aborted: backup failed");
-    throw new Error("backup failed");
-  }
-
-  /* 2. 读旧条目并转换。 */
+  /* 1. 读全部条目，区分已迁移与仍为 V1 的条目。 */
   const names = (await fs2.readDir(codexEntriesDir())).filter((n) =>
     n.endsWith(".json")
   );
   const entries: Entry[] = [];
+  const legacyEntries: { entry: Entry; raw: Record<string, unknown> }[] = [];
   const legacyEdges: { fromId: string; toId: string; kind: string }[] = [];
   const typeById = new Map<string, string>();
 
@@ -833,6 +884,9 @@ export async function migrateToV2(root: string): Promise<MigrationReport> {
       const entry = migrateEntry(raw);
       entries.push(entry);
       typeById.set(entry.id, entry.typeId);
+      if (typeof raw.typeId === "string") continue;
+
+      legacyEntries.push({ entry, raw });
       /* 收集旧关系：relations 与 links 都要。 */
       const rels = Array.isArray(raw.relations)
         ? (raw.relations as Record<string, unknown>[])
@@ -854,18 +908,51 @@ export async function migrateToV2(root: string): Promise<MigrationReport> {
     }
   }
 
-  /* 3. 去重并转成 V2 边。 */
-  const relations = convertLegacyEdges(legacyEdges, typeById);
+  /* 已是 V2：只补缺失的出厂类型，绝不覆盖自定义类型或已有关系。 */
+  if (legacyEntries.length === 0) {
+    await ensureDefaultTypes(root);
+    await markV2Migrated(root);
+    log.info("codex v2 migration skipped: already v2", {
+      entries: entries.length,
+    });
+    return { entries: 0, relations: 0, duplicates: [], backedUp: false };
+  }
 
-  /* 4. 落盘。 */
-  for (const entry of entries) {
+  /* 2. 备份旧结构（已有备份时不覆盖，保住最初那份 V1 快照）。 */
+  const backedUp = await backupLegacy(root);
+  if (!backedUp) {
+    log.error("codex v2 migration aborted: backup failed");
+    throw new Error("backup failed");
+  }
+
+  /* 3. 去重并转成 V2 边；先合并已有关系再落盘，保留用户后来建立的边。 */
+  const relations = convertLegacyEdges(legacyEdges, typeById);
+  if (relations.length > 0) {
+    const existing = await loadRelations(root);
+    const pairKey = (relation: Relation) =>
+      [relation.fromId, relation.toId].sort().join("\u0000");
+    const existingPairs = new Set(existing.map(pairKey));
+    const merged = [
+      ...existing,
+      ...relations
+        .filter((relation) => !existingPairs.has(pairKey(relation)))
+        .map((relation, index) => ({
+          ...relation,
+          order: existing.length + index,
+        })),
+    ];
+    await saveRelations(root, merged);
+  }
+
+  /* 4. 类型只在缺失时播种；随后落盘标记，最后归一化旧条目。 */
+  await ensureDefaultTypes(root);
+  await markV2Migrated(root);
+  for (const { entry } of legacyEntries) {
     await fs2.writeText(
       codexEntryFileShared(entry.id),
       JSON.stringify(entry, null, 2)
     );
   }
-  await saveRelations(root, relations);
-  await saveTypes(root, defaultBuiltinTypes());
 
   /* 5. 同名疑似重复只报告，不合并（「林风」在两本书里未必同一人）。 */
   const byName = new Map<string, string[]>();
@@ -880,13 +967,12 @@ export async function migrateToV2(root: string): Promise<MigrationReport> {
     duplicates.push({ typeId, name: rest.join("\u0000"), ids });
   }
 
-  localStorage.setItem(V2_FLAG + root, "1");
   log.info("codex v2 migration done", {
-    entries: entries.length,
+    entries: legacyEntries.length,
     relations: relations.length,
   });
   return {
-    entries: entries.length,
+    entries: legacyEntries.length,
     relations: relations.length,
     duplicates,
     backedUp,
@@ -902,6 +988,11 @@ async function backupLegacy(root: string): Promise<boolean> {
   const fs2 = createFs(root);
   const dest = codexLegacyBackupDir();
   try {
+    /* 已有备份时保留最初快照：重复迁移绝不能把 V1 备份覆盖成 V2 内容。 */
+    if (await fs2.exists(dest)) {
+      const existing = await fs2.readDir(dest);
+      if (existing.length > 0) return true;
+    }
     await fs2.createDir(dest);
     if (await fs2.exists(codexTypesFile())) {
       await fs2.writeText(

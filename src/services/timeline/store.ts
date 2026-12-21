@@ -1,4 +1,5 @@
 import { createLogger } from "@/lib/logger";
+import { notifyDataInvalidated } from "@/lib/data-events";
 
 import { createFs } from "../fs";
 import {
@@ -95,6 +96,12 @@ export async function saveEmotionTypeConfig(
         codexEmotionTypesFile(),
         JSON.stringify(parsed, null, 2)
       );
+      notifyDataInvalidated({
+        domains: ["timeline"],
+        root,
+        workId: null,
+        source: "maintenance",
+      });
       return parsed;
     } catch (error) {
       throw new TimelineDataError(
@@ -139,6 +146,12 @@ async function writeWorkTimeline(
       workTimelineFile(workId),
       JSON.stringify(parsed, null, 2)
     );
+    notifyDataInvalidated({
+      domains: ["timeline"],
+      root,
+      workId,
+      source: "maintenance",
+    });
     return parsed;
   } catch (error) {
     throw new TimelineDataError(

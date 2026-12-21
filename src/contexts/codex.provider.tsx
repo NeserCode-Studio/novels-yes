@@ -15,6 +15,7 @@ import {
 } from "react";
 
 import { createLogger } from "@/lib/logger";
+import { readStorageItem, writeStorageItem } from "@/lib/storage";
 import {
   addRelation as addRelationRecord,
   createEntry,
@@ -108,14 +109,14 @@ export function CodexProvider({ children }: { children: ReactNode }) {
     let alive = true;
     void (async () => {
       const legacyFlag = LEGACY_WORKS_FLAG + root;
-      if (!localStorage.getItem(legacyFlag)) {
+      if (!readStorageItem(legacyFlag)) {
         try {
           const workspace = await loadWorkspace(root);
           const report = await migrateLegacyWorks(root, [
             ...workspace.order,
             ...workspace.archived,
           ]);
-          localStorage.setItem(legacyFlag, JSON.stringify(report));
+          writeStorageItem(legacyFlag, JSON.stringify(report));
           if (report.copied) {
             log.info("legacy work codex migrated", {
               copied: report.copied,
@@ -127,7 +128,7 @@ export function CodexProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      if (!isV2Migrated(root)) {
+      if (!(await isV2Migrated(root))) {
         try {
           const report = await migrateToV2(root);
           log.info("codex v2 migration complete", {
