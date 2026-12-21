@@ -29,6 +29,10 @@ export function chapterLockKey(
   return `chapter:${root}:${workId}:${chapterId}`;
 }
 
+export function chapterIndexLockKey(root: string, workId: string): string {
+  return `chapter-index:${root}:${workId}`;
+}
+
 export function workLockKey(root: string, workId: string): string {
   return `work:${root}:${workId}`;
 }
