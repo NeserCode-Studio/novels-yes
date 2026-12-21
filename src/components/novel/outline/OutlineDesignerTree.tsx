@@ -320,7 +320,7 @@ export default function OutlineDesignerTree({
       const without = topLevel.filter((node) => node.id !== source.id);
       const targetIndex = without.findIndex((node) => node.id === target.id);
       if (targetIndex < 0) return;
-      void onMove(source.id, null, targetIndex);
+      commitMove(source.id, null, targetIndex);
       return;
     }
 
@@ -359,7 +359,17 @@ export default function OutlineDesignerTree({
     }
 
     if (targetIndex === null) return;
-    void onMove(source.id, targetParent, targetIndex);
+    commitMove(source.id, targetParent, targetIndex);
+  }
+
+  function commitMove(
+    nodeId: string,
+    parentId: string | null,
+    targetIndex: number
+  ) {
+    void Promise.resolve(onMove(nodeId, parentId, targetIndex)).catch(() => {
+      /* 调用方负责提示；这里只阻止拖拽回调产生未处理的 rejection。 */
+    });
   }
 
   const collisionDetection = (args: Parameters<typeof pointerWithin>[0]) => {

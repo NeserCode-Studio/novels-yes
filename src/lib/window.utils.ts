@@ -3,6 +3,7 @@ import {
   getCurrentWindow,
   Window,
 } from "@tauri-apps/api/window";
+import { flushPendingWork } from "@/application/editor-session";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("Window");
@@ -106,6 +107,88 @@ export class WindowUtils {
   static async windowsQuit(): Promise<void> {
     const windows = await safeGetAllWindows();
     log.info("windowsQuit", `${windows.length} window(s)`);
-    await Promise.all(windows.map((window) => window.close()));
+    const main = windows.find((window) => window.label === "main");
+    if (main) {
+      /*
+       * 只发起主窗口关闭：保存冲刷与其余窗口的关闭由主窗口的关闭守卫统一处理，
+       * 冲刷失败时托盘等窗口仍保留，用户可继续处理未保存内容。
+       */
+      await main.close().catch((err) => {
+        log.warn("main window close failed", err);
+      });
+      return;
+    }
+    await Promise.all(
+      windows.map((window) =>
+        window.close().catch((err) => {
+          log.warn("window close failed", window.label, err);
+        })
+      )
+    );
   }
+}
+
+export interface CloseFlushGuardOptions {
+  onFlushFailed?: (error: unknown) => void;
+}
+
+let closeGuardInstall: Promise<() => void> | null = null;
+
+/**
+ * 拦截主窗口关闭请求：先把编辑器与页面草稿冲刷落盘，再放行关闭。
+ *
+ * Tauri 在存在 JS 监听时会把 CloseRequested 交给前端处理；阻止默认关闭后
+ * 由这里决定何时真正关窗。冲刷失败则取消本次关闭，避免用户以为退出成功
+ * 却丢掉防抖窗口里的正文。
+ *
+ * 守卫在应用生命周期内只安装一次：重复安装会让一次关闭触发多轮拦截，
+ * StrictMode 的双执行也会放大这个问题。
+ */
+export function installCloseFlushGuard(
+  options: CloseFlushGuardOptions = {}
+): Promise<() => void> {
+  if (closeGuardInstall) return closeGuardInstall;
+  closeGuardInstall = (async () => {
+    const current = getCurrentWindow();
+    let flushing = false;
+
+    const unlisten = await current.onCloseRequested(async (event) => {
+      event.preventDefault();
+      if (flushing) return;
+      flushing = true;
+      let failed = false;
+      try {
+        await flushPendingWork();
+      } catch (err) {
+        failed = true;
+        log.error("flush before close failed", err);
+        options.onFlushFailed?.(err);
+      } finally {
+        flushing = false;
+      }
+      if (failed) return;
+      try {
+        const windows = await safeGetAllWindows();
+        await Promise.all(
+          windows
+            .filter((window) => window.label !== current.label)
+            .map((window) =>
+              window.close().catch((err) => {
+                log.warn("close other window failed", window.label, err);
+              })
+            )
+        );
+      } catch (err) {
+        log.warn("close other windows failed", err);
+      }
+      await current.destroy().catch((err) => {
+        log.error("window destroy failed", err);
+      });
+    });
+
+    return () => {
+      void unlisten();
+    };
+  })();
+  return closeGuardInstall;
 }

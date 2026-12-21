@@ -38,6 +38,7 @@ import TitlebarTitle from "./TitlebarTitle";
 import { useI18n } from "@/composables";
 import { useSettingsDialog } from "@/contexts/settings";
 import * as editorActions from "@/lib/editor.actions";
+import { WindowUtils } from "@/lib/window.utils";
 import McpConnectionMenu from "./McpConnectionMenu";
 import {
   APP_PAGE_LABEL_KEYS,
@@ -160,7 +161,7 @@ export default function Titlebar() {
               <ThemeIcon className="icon-sm" />
               {t("Titlebar.menu.turnto.theme")}
             </MenubarItem>
-            <MenubarItem>
+            <MenubarItem onSelect={() => void WindowUtils.windowsQuit()}>
               <LogOut className="icon-sm" />
               {t("Titlebar.menu.turnto.exit")}
             </MenubarItem>

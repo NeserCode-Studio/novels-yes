@@ -25,7 +25,13 @@ import {
 import { useLocalStorageState } from "ahooks";
 import { getCurrentWindow, PhysicalPosition } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { WindowUtils } from "@/lib/window.utils";
+import { toast as sonnerToast } from "sonner";
+import { I18nTexts } from "@/lib/i18n.resource";
+import {
+  WindowUtils,
+  installCloseFlushGuard,
+} from "@/lib/window.utils";
+import { errorMessage } from "@/application/errors";
 
 import { ThemeContext } from "@/contexts/theme";
 import { NavigatorContext } from "@/contexts/navigator";
@@ -123,6 +129,25 @@ function App() {
 
   /* Detect current window */
   const currentLabel = getCurrentWindow().label;
+  const langRef = useRef(lang);
+  langRef.current = lang;
+
+  /* 关闭主窗口前先冲刷编辑器与页面草稿；保存失败则取消本次关闭。 */
+  useEffect(() => {
+    if (currentLabel === "tray") return;
+    void installCloseFlushGuard({
+      onFlushFailed: (err) => {
+        const texts =
+          I18nTexts[langRef.current as keyof typeof I18nTexts] ??
+          I18nTexts["zh-CN"];
+        sonnerToast.error(texts["App.quit.unsaved"], {
+          description: errorMessage(err),
+        });
+      },
+    }).catch((err) => {
+      log.error("close flush guard install failed", err);
+    });
+  }, [currentLabel]);
 
   /* 弹窗状态 */
   const [settingsOpen, setSettingsOpen] = useState(false);

@@ -11,6 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useI18n } from "@/composables";
+import { errorMessage } from "@/application/errors";
 
 export interface NewChapterDialogProps {
   open: boolean;
@@ -33,19 +34,26 @@ export default function NewChapterDialog({
   const { t } = useI18n();
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   /* 每次打开都重置，避免上一次的残留标题。 */
   useEffect(() => {
-    if (open) setTitle("");
+    if (open) {
+      setTitle("");
+      setError(null);
+    }
   }, [open]);
 
   async function confirm() {
     const name = title.trim();
     if (!name || busy) return;
     setBusy(true);
+    setError(null);
     try {
       await onConfirm(name);
       onOpenChange(false);
+    } catch (err) {
+      setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -72,10 +80,19 @@ export default function NewChapterDialog({
             aria-label={t("Editor.chapter.namePlaceholder")}
             onChange={(e) => setTitle(e.target.value)}
           />
+          {error ? (
+            <p
+              role="alert"
+              className="text-destructive mt-2 text-xs break-all"
+            >
+              {t("Outline.toast.saveFailed")} — {error}
+            </p>
+          ) : null}
           <DialogFooter className="mt-4">
             <Button
               type="button"
               variant="ghost"
+              disabled={busy}
               onClick={() => onOpenChange(false)}
             >
               {t("Editor.split.cancel")}

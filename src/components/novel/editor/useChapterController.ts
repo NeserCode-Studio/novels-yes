@@ -16,7 +16,6 @@ import {
   countWords,
   dropHistory,
   rollbackTo,
-  saveChapter,
 } from "@/services/chapter";
 import {
   DRAFT_REMOVED_EVENT,
@@ -241,60 +240,59 @@ export function useChapterController({
     [cancelDraftSync, persistDraftSnapshot]
   );
 
-  /** 真正执行落盘。 */
+  /** 真正执行落盘；返回是否成功，供退出冲刷判断能否继续关闭。 */
   const persistNow = useCallback(
-    (nextCards: Card[]) => {
-      const execute = async () => {
-        const startedAt = performance.now();
-        setSaveState("saving");
-        try {
-          /*
-           * 保存会顺带压入一份历史快照，所以要用返回值而不是本地 next：
-           * 只有返回值才带最新的 history，并把它写回 chapterRef，
-           * 否则下一次保存会以缺失 history 的版本为基准，快照链断掉。
-           */
-          const result = await saveChapterCommand(
-            {
-              root,
-              workId,
-              chapter: chapterRef.current,
-              cards: nextCards,
-              cursor: { cardIndex: editingIndexRef.current, offset: 0 },
-              source: "ui",
-            },
-            {
-              syncMentions: syncChapterMentions,
-              onWordsCommitted,
-              onSaved,
-            }
-          );
-          const saved = result.chapter;
-          const chapterSavedAt = performance.now();
-          chapterRef.current = saved;
-          setChapterWithHistory(saved);
-          if (pendingCards.current === nextCards) {
-            pendingCards.current = null;
+    async (nextCards: Card[]): Promise<boolean> => {
+      const startedAt = performance.now();
+      setSaveState("saving");
+      try {
+        /*
+         * 保存会顺带压入一份历史快照，所以要用返回值而不是本地 next：
+         * 只有返回值才带最新的 history，并把它写回 chapterRef，
+         * 否则下一次保存会以缺失 history 的版本为基准，快照链断掉。
+         */
+        const result = await saveChapterCommand(
+          {
+            root,
+            workId,
+            chapter: chapterRef.current,
+            cards: nextCards,
+            cursor: { cardIndex: editingIndexRef.current, offset: 0 },
+            source: "ui",
+          },
+          {
+            syncMentions: syncChapterMentions,
+            onWordsCommitted,
+            onSaved,
           }
-          setSaveState("saved");
-          log.info("chapter save pipeline", {
-            chapterId: chapter.id,
-            cards: nextCards.length,
-            wrote: result.wrote,
-            revision: saved.revision,
-            commandMs: Math.round(chapterSavedAt - startedAt),
-            totalMs: Math.round(performance.now() - startedAt),
-          });
-        } catch (err) {
-          log.error("save failed", err);
-          setSaveState("dirty");
-          toast.error(
-            err instanceof AppError && err.code === "revision_conflict"
-              ? "Editor.save.conflict"
-              : "Editor.save.failed"
-          );
+        );
+        const saved = result.chapter;
+        const chapterSavedAt = performance.now();
+        chapterRef.current = saved;
+        setChapterWithHistory(saved);
+        if (pendingCards.current === nextCards) {
+          pendingCards.current = null;
         }
-      };
-      return execute();
+        setSaveState("saved");
+        log.info("chapter save pipeline", {
+          chapterId: chapter.id,
+          cards: nextCards.length,
+          wrote: result.wrote,
+          revision: saved.revision,
+          commandMs: Math.round(chapterSavedAt - startedAt),
+          totalMs: Math.round(performance.now() - startedAt),
+        });
+        return true;
+      } catch (err) {
+        log.error("save failed", err);
+        setSaveState("dirty");
+        toast.error(
+          err instanceof AppError && err.code === "revision_conflict"
+            ? "Editor.save.conflict"
+            : "Editor.save.failed"
+        );
+        return false;
+      }
     },
     [
       root,
@@ -306,6 +304,10 @@ export function useChapterController({
       toast,
     ]
   );
+  const persistNowRef = useRef(persistNow);
+  persistNowRef.current = persistNow;
+  const persistDraftSnapshotRef = useRef(persistDraftSnapshot);
+  persistDraftSnapshotRef.current = persistDraftSnapshot;
 
   useEffect(() => {
     setEditorSession({
@@ -322,13 +324,29 @@ export function useChapterController({
         window.clearTimeout(saveTimer.current);
         saveTimer.current = null;
       }
-      await persistNow(pendingCards.current ?? cardsRef.current);
+      const typed = composerRef.current?.read().trim() ?? "";
+      if (composerHydratedRef.current && (typed || draftRef.current)) {
+        persistDraftSnapshotRef.current(
+          typed,
+          editingIndexRef.current,
+          draftRef.current
+        );
+      }
+      const ok = await persistNowRef.current(
+        pendingCards.current ?? cardsRef.current
+      );
+      if (!ok) {
+        throw new AppError(
+          "operation_failed",
+          "The current chapter could not be saved before quitting."
+        );
+      }
     });
     return () => {
       registerEditorFlush(null);
       clearEditorSession(chapter.id);
     };
-  }, [chapter.id, persistNow]);
+  }, [chapter.id]);
 
   /**
    * 删除某个历史版本。
@@ -343,15 +361,32 @@ export function useChapterController({
       const next = dropHistory(base, index);
       if (next === base) return;
       try {
-        const saved = await saveChapter(root, workId, next, false);
-        chapterRef.current = saved;
-        setChapterWithHistory(saved);
+        const result = await saveChapterCommand(
+          {
+            root,
+            workId,
+            chapter: base,
+            cards: next.cards,
+            history: next.history,
+            cursor: base.cursor,
+            expectedRevision: base.revision,
+            snapshot: false,
+            source: "ui",
+          },
+          {
+            syncMentions: syncChapterMentions,
+            onWordsCommitted,
+            onSaved,
+          }
+        );
+        chapterRef.current = result.chapter;
+        setChapterWithHistory(result.chapter);
       } catch (err) {
         log.error("drop history failed", err);
         toast.error("Editor.save.failed");
       }
     },
-    [root, workId, toast]
+    [root, workId, toast, syncChapterMentions, onWordsCommitted, onSaved]
   );
 
   /* 切章时重置：卡片、编辑态、历史栈。依赖 chapter.id 而非 chapter，
@@ -431,7 +466,6 @@ export function useChapterController({
     async (index: number) => {
       if (lockedRef.current) return;
       const base = chapterRef.current;
-      const previousWords = countWords(cardsToText(base.cards));
       const restored = rollbackTo(base, index);
       if (restored === base) return;
       setSaveState("saving");
@@ -440,33 +474,35 @@ export function useChapterController({
          * 传 snapshot=false：rollbackTo 已经把"回滚前的正文"存进历史，
          * 若这里再让 saveChapter 存一次，存的会是刚回滚回去的正文——
          * 等于把目标版本又抄了一份。两次存档叠加，回滚一次就多两条。
+         * expectedRevision 防止回滚覆盖期间的外部写入。
          */
-        const saved = await saveChapter(root, workId, restored, false);
+        const result = await saveChapterCommand(
+          {
+            root,
+            workId,
+            chapter: base,
+            cards: restored.cards,
+            history: restored.history,
+            cursor: restored.cursor,
+            expectedRevision: base.revision,
+            snapshot: false,
+            source: "ui",
+          },
+          {
+            syncMentions: syncChapterMentions,
+            onWordsCommitted,
+            onSaved,
+          }
+        );
+        const saved = result.chapter;
         chapterRef.current = saved;
         setChapterWithHistory(saved);
-        try {
-          await syncChapterMentions(
-            workId,
-            chapter.id,
-            cardsToText(saved.cards)
-          );
-        } catch (err) {
-          log.warn("mention index sync failed after rollback", err);
-        }
         setCards(saved.cards);
+        cardsRef.current = saved.cards;
         setEditingTarget(-1);
         historyRef.current = new CommandHistory<Card[]>(saved.cards);
         setSaveState("saved");
         setHistoryOpen(false);
-        try {
-          await onWordsCommitted?.(
-            countWords(cardsToText(saved.cards)),
-            previousWords
-          );
-        } catch (err) {
-          log.warn("post-rollback stats refresh failed", err);
-        }
-        onSaved?.(saved);
         toast.success("Editor.history.restored");
       } catch (err) {
         log.error("rollback failed", err);
@@ -477,7 +513,6 @@ export function useChapterController({
     [
       root,
       workId,
-      chapter.id,
       syncChapterMentions,
       setEditingTarget,
       onSaved,
@@ -965,6 +1000,9 @@ export function useChapterController({
    * 这是数据可靠性的关键点：控制器以 chapter.id 为 key，切换章节或
    * 返回作品库都会立刻卸载本组件。仅 clearTimeout 会把防抖窗口内固化的
    * 卡片直接丢掉——用户看到的是"已保存"，退出再进来却空章。
+   *
+   * 依赖保持为空：回调可能随父级重渲染换身份，若把清理绑在这些身份上，
+   * 每次渲染都会误触发一次"卸载保存"。
    */
   useEffect(() => {
     /*
@@ -980,7 +1018,7 @@ export function useChapterController({
         saveTimer.current = null;
       }
       const cards = pendingCards.current;
-      if (cards) void persistNow(cards);
+      if (cards) void persistNowRef.current(cards);
       /*
        * 输入框里的半成品同样要在这里存成完整草稿。
        *
@@ -991,12 +1029,16 @@ export function useChapterController({
        */
       const typed = composer?.read().trim() ?? "";
       if (composerHydratedRef.current && (typed || draftRef.current)) {
-        persistDraftSnapshot(typed, editingIndexRef.current, draftRef.current);
+        persistDraftSnapshotRef.current(
+          typed,
+          editingIndexRef.current,
+          draftRef.current
+        );
       }
     };
-    // chapterId / workId / chapter.title 在卸载时读取，均为本章的稳定值。
+    // chapterId / workId / chapter.title / 草稿目标在卸载时均取本章的 ref 快照。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [persistNow]);
+  }, []);
 
   return {
     cards,

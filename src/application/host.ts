@@ -1,6 +1,7 @@
 import type { WritingPreferences } from "@/contexts/preferences";
 import type { ViewMode } from "@/contexts/viewmode";
 import type { WorkspaceMigrationResult } from "@/services/workspace";
+import type { AppPage } from "@/shared/pages";
 
 export interface RecentWorkspaceSummary {
   id: string;
@@ -39,8 +40,7 @@ export interface ApplicationHost {
     ) => Promise<AppSettingsSnapshot>;
   };
   navigate: (
-    target:
-      "home" | "library" | "codex" | "editor" | "mcp" | "trash" | "settings"
+    target: AppPage | "settings"
   ) => Promise<void>;
   openUi: (target: "settings" | "about") => Promise<void>;
   openChapter: (workId: string, chapterId: string) => Promise<void>;

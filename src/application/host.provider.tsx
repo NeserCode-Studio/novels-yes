@@ -9,6 +9,7 @@ import { useViewMode } from "@/contexts/viewmode";
 import { useWorkspace } from "@/contexts/workspace";
 import { createLogger } from "@/lib/logger";
 import { inspectWorkspace } from "@/services/workspace";
+import { APP_PAGE_PATHS } from "@/shared/pages";
 import { registerApplicationHost, type ApplicationHost } from "./host";
 
 const log = createLogger("ApplicationHost");
@@ -189,7 +190,7 @@ export function ApplicationHostProvider({
           openSettings();
           return;
         }
-        navigator(target === "home" ? "/" : `/${target}`);
+        navigator(APP_PAGE_PATHS[target]);
       },
       openUi: async (target) => {
         if (target === "settings") openSettings();

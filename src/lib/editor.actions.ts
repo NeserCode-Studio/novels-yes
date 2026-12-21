@@ -32,9 +32,9 @@ function activeEditable(): HTMLElement | null {
 }
 
 /** 执行 execCommand，返回是否成功 */
-function exec(command: string): boolean {
+function exec(command: string, value?: string): boolean {
   try {
-    return document.execCommand(command);
+    return document.execCommand(command, false, value);
   } catch (reason) {
     log.warn("execCommand failed", command, reason);
     return false;
@@ -81,9 +81,9 @@ export async function paste(): Promise<boolean> {
     return false;
   }
   // insertText 会自动替换当前选区，等价于「先删后插」
-  exec("insertText");
-  log.debug("paste via insertText", `${text.length} chars`);
-  return true;
+  const ok = exec("insertText", text);
+  log.debug("paste via insertText", ok ? `${text.length} chars` : "failed");
+  return ok;
 }
 
 /** 全选：可编辑元素用 execCommand，其余走 Selection API */

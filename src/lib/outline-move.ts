@@ -45,3 +45,40 @@ export function computeIndexByPosition(centers: number[], draggedCenter: number)
   }
   return centers.length;
 }
+
+/**
+ * 取某节点在结构树中的同级序列（含节点自身），按视觉 order 排序。
+ *
+ * 顶层（parentId === null）是卷与游离章共用的同一序列，不能只取卷或只取章；
+ * 卷内则是该卷下的章。与 `moveNode` 的兄弟口径保持一致。
+ */
+export function siblingsFor<
+  T extends { id: string; type: string; parentId: string | null; order: number },
+>(node: T, nodes: T[]): T[] {
+  return nodes
+    .filter(
+      (candidate) =>
+        candidate.parentId === node.parentId &&
+        (node.parentId !== null || candidate.type !== "scene")
+    )
+    .sort(
+      (left, right) =>
+        left.order - right.order || left.id.localeCompare(right.id)
+    );
+}
+
+/** 直接按父级取同级序列；顶层排除 scene，口径与 moveNode 一致。 */
+export function siblingsForParent<
+  T extends { id: string; type: string; parentId: string | null; order: number },
+>(parentId: string | null, nodes: T[]): T[] {
+  return nodes
+    .filter(
+      (candidate) =>
+        candidate.parentId === parentId &&
+        (parentId !== null || candidate.type !== "scene")
+    )
+    .sort(
+      (left, right) =>
+        left.order - right.order || left.id.localeCompare(right.id)
+    );
+}

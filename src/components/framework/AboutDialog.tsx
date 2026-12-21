@@ -50,7 +50,7 @@ export default function AboutDialog({ open, onOpenChange }: AboutDialogProps) {
     };
   }, [open, meta]);
 
-  const appName = meta?.name ?? "App Template";
+  const appName = meta?.name ?? "Novel.Yes";
   const title = t("About.title").replace("{name}", appName);
 
   const rows: { label: string; value: string }[] = [

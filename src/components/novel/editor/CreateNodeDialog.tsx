@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useI18n } from "@/composables";
+import { errorMessage } from "@/application/errors";
 import type { OutlineNode } from "@/shared/schema";
 
 export interface CreateNodeInput {
@@ -70,6 +71,8 @@ export default function CreateNodeDialog({
   const [parentId, setParentId] = useState<string>(defaultParentId ?? ROOT_VALUE);
   const [status, setStatus] = useState<"draft" | "revising" | "final">("draft");
   const [synopsis, setSynopsis] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   /* 每次打开重置：沿用上次的残留值会让人以为已经填好了。 */
   useEffect(() => {
@@ -78,18 +81,28 @@ export default function CreateNodeDialog({
     setParentId(defaultParentId ?? ROOT_VALUE);
     setStatus("draft");
     setSynopsis("");
+    setBusy(false);
+    setError(null);
   }, [open, defaultParentId]);
 
   async function submit() {
     const value = name.trim();
-    if (!value) return;
-    await onConfirm({
-      title: value,
-      parentId: parentId === ROOT_VALUE ? null : parentId,
-      status,
-      synopsis,
-    });
-    onOpenChange(false);
+    if (!value || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onConfirm({
+        title: value,
+        parentId: parentId === ROOT_VALUE ? null : parentId,
+        status,
+        synopsis,
+      });
+      onOpenChange(false);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -175,10 +188,27 @@ export default function CreateNodeDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+          <div className="flex flex-1 flex-col gap-2">
+            {error ? (
+              <p
+                role="alert"
+                className="text-destructive text-left text-xs break-all"
+              >
+                {t("Outline.toast.saveFailed")} — {error}
+              </p>
+            ) : null}
+          </div>
+          <Button
+            variant="ghost"
+            disabled={busy}
+            onClick={() => onOpenChange(false)}
+          >
             {t("Editor.chapter.cancelRename")}
           </Button>
-          <Button disabled={!name.trim()} onClick={() => void submit()}>
+          <Button
+            disabled={!name.trim() || busy}
+            onClick={() => void submit()}
+          >
             {t("Codex.create")}
           </Button>
         </DialogFooter>

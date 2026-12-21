@@ -5,6 +5,7 @@ import { defineAppCommand } from "./types";
 import { requireRoot } from "./helpers";
 import { loadWork } from "@/services/workspace";
 import { loadOutline } from "@/services/outline";
+import { APP_PAGES } from "@/shared/pages";
 
 const writingPreferencesSchema = z
   .object({
@@ -166,15 +167,7 @@ const navigate = defineAppCommand({
     "Navigate to a fixed application page. Arbitrary routes are rejected.",
   input: z
     .object({
-      target: z.enum([
-        "home",
-        "library",
-        "codex",
-        "editor",
-        "mcp",
-        "trash",
-        "settings",
-      ]),
+      target: z.enum([...APP_PAGES, "settings"]),
     })
     .strict(),
   permission: "read",

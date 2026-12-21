@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useI18n } from "@/composables";
+import { errorMessage } from "@/application/errors";
 import type { OutlineNode } from "@/shared/schema";
 /** 章状态：与 schema 的 status 枚举一致。 */
 export type NodeStatus = "draft" | "revising" | "final";
@@ -58,6 +59,8 @@ export default function ChapterMetaDialog({
   const [synopsis, setSynopsis] = useState("");
   const [preface, setPreface] = useState("");
   const [plotSummary, setPlotSummary] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const isVolume = node?.type === "volume";
 
   /* 打开时载入；关闭时不回写，避免脏数据被下一次打开静默覆盖。 */
@@ -67,19 +70,35 @@ export default function ChapterMetaDialog({
     setSynopsis(node.synopsis);
     setPreface(node.preface);
     setPlotSummary(node.plotSummary);
+    setBusy(false);
+    setError(null);
   }, [open, node]);
 
   const dirty =
     node !== null &&
-    (status !== node.status ||
-      synopsis !== node.synopsis ||
-      preface !== node.preface ||
-      plotSummary !== node.plotSummary);
+    (isVolume
+      ? preface !== node.preface || plotSummary !== node.plotSummary
+      : status !== node.status ||
+        synopsis !== node.synopsis ||
+        plotSummary !== node.plotSummary);
 
   async function submit() {
-    if (!node) return;
-    await onSave(node.id, { status, synopsis, preface, plotSummary });
-    onOpenChange(false);
+    if (!node || busy || !dirty) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onSave(
+        node.id,
+        isVolume
+          ? { preface, plotSummary }
+          : { status, synopsis, plotSummary }
+      );
+      onOpenChange(false);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -100,45 +119,49 @@ export default function ChapterMetaDialog({
               </div>
             ) : null}
 
-            <div className="flex items-center justify-between gap-4">
-              <Label>{t("Editor.node.status")}</Label>
-              <Select
-                value={status}
-                onValueChange={(v) => setStatus(v as NodeStatus)}
-              >
-                <SelectTrigger
-                  className="h-8 w-40"
-                  aria-label={t("Editor.node.status")}
+            {!isVolume ? (
+              <div className="flex items-center justify-between gap-4">
+                <Label>{t("Editor.node.status")}</Label>
+                <Select
+                  value={status}
+                  onValueChange={(v) => setStatus(v as NodeStatus)}
                 >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="draft">
-                    {t("Editor.node.status.draft")}
-                  </SelectItem>
-                  <SelectItem value="revising">
-                    {t("Editor.node.status.revising")}
-                  </SelectItem>
-                  <SelectItem value="final">
-                    {t("Editor.node.status.final")}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+                  <SelectTrigger
+                    className="h-8 w-40"
+                    aria-label={t("Editor.node.status")}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="draft">
+                      {t("Editor.node.status.draft")}
+                    </SelectItem>
+                    <SelectItem value="revising">
+                      {t("Editor.node.status.revising")}
+                    </SelectItem>
+                    <SelectItem value="final">
+                      {t("Editor.node.status.final")}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
 
-            <div className="flex flex-col gap-1.5">
-              <Label className="text-muted-foreground text-xs">
-                {t("Editor.node.synopsis")}
-              </Label>
-              <InputLike
-                value={synopsis}
-                placeholder={t("Editor.node.synopsisPlaceholder")}
-                onChange={setSynopsis}
-              />
-              <p className="text-muted-foreground/60 text-[10px]">
-                {t("Editor.node.synopsisHint")}
-              </p>
-            </div>
+            {!isVolume ? (
+              <div className="flex flex-col gap-1.5">
+                <Label className="text-muted-foreground text-xs">
+                  {t("Editor.node.synopsis")}
+                </Label>
+                <InputLike
+                  value={synopsis}
+                  placeholder={t("Editor.node.synopsisPlaceholder")}
+                  onChange={setSynopsis}
+                />
+                <p className="text-muted-foreground/60 text-[10px]">
+                  {t("Editor.node.synopsisHint")}
+                </p>
+              </div>
+            ) : null}
 
             {isVolume ? (
               <div className="flex flex-col gap-1.5">
@@ -176,10 +199,24 @@ export default function ChapterMetaDialog({
         </ScrollArea>
 
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+          <div className="flex flex-1 flex-col gap-2">
+            {error ? (
+              <p
+                role="alert"
+                className="text-destructive text-left text-xs break-all"
+              >
+                {t("Outline.toast.saveFailed")} — {error}
+              </p>
+            ) : null}
+          </div>
+          <Button
+            variant="ghost"
+            disabled={busy}
+            onClick={() => onOpenChange(false)}
+          >
             {t("Editor.chapter.cancelRename")}
           </Button>
-          <Button disabled={!dirty} onClick={() => void submit()}>
+          <Button disabled={!dirty || busy} onClick={() => void submit()}>
             {t("Codex.save")}
           </Button>
         </DialogFooter>

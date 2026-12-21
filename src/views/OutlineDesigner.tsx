@@ -42,23 +42,27 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useI18n, useToast } from "@/composables";
+import { registerAppFlush } from "@/application/editor-session";
 import { useLibrary } from "@/contexts/library";
 import { useOutline } from "@/contexts/outline";
 import { useWorkspace } from "@/contexts/workspace";
 import DataErrorPanel from "@/components/framework/DataErrorPanel";
 import { createLogger } from "@/lib/logger";
 import { useAppNavigation } from "@/lib/navigation";
-import { addNode, moveNode } from "@/services/outline";
+import { addNode, loadOutline, moveNode } from "@/services/outline";
 import {
   createChapterOutline,
   deleteOutlineBranch,
   saveOutlineNodeFields,
 } from "@/services/outline-actions";
+import { siblingsFor } from "@/lib/outline-move";
+import { errorMessage } from "@/application/errors";
 import type { OutlineNode } from "@/shared/schema";
 
 const log = createLogger("OutlineDesigner");
 const AUTO_SAVE_DELAY = 700;
 const NO_VOLUME = "__none__";
+const MAX_AUTO_SAVE_RETRIES = 1;
 
 type NodeDialog =
   { kind: "volume" } | { kind: "chapter"; parentId: string | null } | null;
@@ -106,6 +110,7 @@ export default function OutlineDesigner() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<OutlineNodeDraft | null>(null);
   const [saveState, setSaveState] = useState<OutlineSaveState>("saved");
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<NodeDialog>(null);
   const [nodeName, setNodeName] = useState("");
   const [chapterParent, setChapterParent] = useState<string>(NO_VOLUME);
@@ -118,6 +123,7 @@ export default function OutlineDesigner() {
   const saveStateRef = useRef(saveState);
   const savingRef = useRef(false);
   const savePromiseRef = useRef<Promise<boolean> | null>(null);
+  const autoRetriesRef = useRef(0);
   selectedIdRef.current = selectedId;
   draftRef.current = draft;
   saveStateRef.current = saveState;
@@ -151,13 +157,8 @@ export default function OutlineDesigner() {
   );
 
   const siblingsOf = useCallback(
-    (node: OutlineNode): OutlineNode[] => {
-      if (node.type === "volume" || node.parentId === null) return topLevel;
-      return sortNodes(
-        chapters.filter((chapter) => chapter.parentId === node.parentId)
-      );
-    },
-    [chapters, topLevel]
+    (node: OutlineNode): OutlineNode[] => siblingsFor(node, nodes),
+    [nodes]
   );
 
   const parentTitle = useMemo(() => {
@@ -201,69 +202,83 @@ export default function OutlineDesigner() {
     setSaveState(state);
   }, []);
 
-  const saveSelected = useCallback((): Promise<boolean> => {
-    if (savePromiseRef.current) return savePromiseRef.current;
-    if (!root || !currentWorkId || !selectedNode || !draft) {
-      return Promise.resolve(true);
-    }
-
-    const snapshot = { ...draft };
-    if (!snapshot.title.trim()) {
-      updateSaveState("error");
-      toast.error("Outline.toast.titleRequired");
-      return Promise.resolve(false);
-    }
-
-    savingRef.current = true;
-    updateSaveState("saving");
-    const promise = (async () => {
-      try {
-        const next = await saveOutlineNodeFields(
-          root,
-          currentWorkId,
-          selectedNode,
-          {
-            title: snapshot.title,
-            status: snapshot.status,
-            synopsis: snapshot.synopsis,
-            plotSummary: snapshot.plotSummary,
-            preface: snapshot.preface,
-          }
-        );
-        setOutline(next);
-        const current = draftRef.current;
-        const stillSelected = selectedIdRef.current === selectedNode.id;
-        updateSaveState(
-          stillSelected && current && !sameDraft(current, snapshot)
-            ? "dirty"
-            : "saved"
-        );
-        return true;
-      } catch (err) {
-        log.error("outline save failed", err);
-        updateSaveState("error");
-        toast.error("Outline.toast.saveFailed");
-        return false;
-      } finally {
-        savingRef.current = false;
+  const saveSelected = useCallback(
+    (options: { manual?: boolean } = {}): Promise<boolean> => {
+      if (savePromiseRef.current) return savePromiseRef.current;
+      if (!root || !currentWorkId || !selectedNode || !draft) {
+        return Promise.resolve(true);
       }
-    })();
-    savePromiseRef.current = promise;
-    void promise.finally(() => {
-      if (savePromiseRef.current === promise) savePromiseRef.current = null;
-    });
-    return promise;
-  }, [
-    currentWorkId,
-    draft,
-    root,
-    selectedNode,
-    setOutline,
-    toast,
-    updateSaveState,
-  ]);
+
+      const snapshot = { ...draft };
+      if (!snapshot.title.trim()) {
+        /* 空标题不进入错误态：保留 dirty，让用户补完标题后自动保存继续。 */
+        if (options.manual) toast.error("Outline.toast.titleRequired");
+        return Promise.resolve(false);
+      }
+
+      savingRef.current = true;
+      updateSaveState("saving");
+      const promise = (async () => {
+        try {
+          const next = await saveOutlineNodeFields(
+            root,
+            currentWorkId,
+            selectedNode,
+            {
+              title: snapshot.title,
+              status: snapshot.status,
+              synopsis: snapshot.synopsis,
+              plotSummary: snapshot.plotSummary,
+              preface: snapshot.preface,
+            }
+          );
+          setOutline(next);
+          autoRetriesRef.current = 0;
+          setSaveError(null);
+          const current = draftRef.current;
+          const stillSelected = selectedIdRef.current === selectedNode.id;
+          updateSaveState(
+            stillSelected && current && !sameDraft(current, snapshot)
+              ? "dirty"
+              : "saved"
+          );
+          return true;
+        } catch (err) {
+          log.error("outline save failed", err);
+          setSaveError(errorMessage(err));
+          updateSaveState("error");
+          toast.error("Outline.toast.saveFailed");
+          return false;
+        } finally {
+          savingRef.current = false;
+        }
+      })();
+      savePromiseRef.current = promise;
+      void promise.finally(() => {
+        if (savePromiseRef.current === promise) savePromiseRef.current = null;
+      });
+      return promise;
+    },
+    [
+      currentWorkId,
+      draft,
+      root,
+      selectedNode,
+      setOutline,
+      toast,
+      updateSaveState,
+    ]
+  );
 
   const flushDraft = useCallback(async (): Promise<boolean> => {
+    if (
+      saveStateRef.current === "dirty" &&
+      draftRef.current &&
+      !draftRef.current.title.trim()
+    ) {
+      toast.error("Outline.toast.titleRequired");
+      return false;
+    }
     for (;;) {
       if (
         saveStateRef.current !== "dirty" &&
@@ -277,19 +292,88 @@ export default function OutlineDesigner() {
       if (saveStateRef.current === "dirty") continue;
       if (saveStateRef.current !== "saving") return true;
     }
-  }, [saveSelected]);
+  }, [saveSelected, toast]);
+
+  const flushRef = useRef(flushDraft);
+  flushRef.current = flushDraft;
+  useEffect(() => {
+    return () => {
+      void flushRef.current();
+    };
+  }, []);
+  /* 退出应用时与编辑器一起冲刷；保存失败要阻止关闭，而不是悄悄丢改动。 */
+  useEffect(() => {
+    return registerAppFlush(async () => {
+      const saved = await flushRef.current();
+      if (!saved) {
+        throw new Error("Outline draft could not be saved before quitting.");
+      }
+    });
+  }, []);
 
   useEffect(() => {
-    if (saveState !== "dirty" || !draft) return;
-    const timer = window.setTimeout(() => {
-      void saveSelected();
-    }, AUTO_SAVE_DELAY);
-    return () => window.clearTimeout(timer);
+    if (saveState === "dirty" && draft) {
+      if (!draft.title.trim()) return;
+      const timer = window.setTimeout(() => {
+        void saveSelected();
+      }, AUTO_SAVE_DELAY);
+      return () => window.clearTimeout(timer);
+    }
+    if (
+      saveState === "error" &&
+      autoRetriesRef.current < MAX_AUTO_SAVE_RETRIES
+    ) {
+      const timer = window.setTimeout(() => {
+        autoRetriesRef.current += 1;
+        void saveSelected();
+      }, AUTO_SAVE_DELAY * 2);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
   }, [draft, saveSelected, saveState]);
 
   function updateDraft(patch: Partial<OutlineNodeDraft>) {
+    autoRetriesRef.current = 0;
+    setSaveError(null);
     setDraft((previous) => (previous ? { ...previous, ...patch } : previous));
     updateSaveState("dirty");
+  }
+
+  function discardDraft() {
+    if (!selectedNode) return;
+    autoRetriesRef.current = 0;
+    setSaveError(null);
+    setDraft(draftOf(selectedNode));
+    updateSaveState("saved");
+    toast.info("Outline.toast.discarded");
+  }
+
+  async function reloadSelected() {
+    if (!root || !currentWorkId) return;
+    try {
+      const next = await loadOutline(root, currentWorkId);
+      setOutline(next);
+      const available = sortNodes(
+        next.nodes.filter((node) => node.type !== "scene")
+      );
+      const nextSelected =
+        available.find((node) => node.id === selectedId) ?? available[0] ?? null;
+      autoRetriesRef.current = 0;
+      setSaveError(null);
+      setSelectedId(nextSelected?.id ?? null);
+      setDraft(nextSelected ? draftOf(nextSelected) : null);
+      updateSaveState("saved");
+      toast.success("Outline.toast.reloaded");
+    } catch (err) {
+      log.error("outline reload failed", err);
+      toast.error("Outline.toast.reloadFailed");
+    }
+  }
+
+  async function handleBack() {
+    const saved = await flushDraft();
+    if (!saved) return;
+    back();
   }
 
   async function selectNode(nodeId: string) {
@@ -298,6 +382,8 @@ export default function OutlineDesigner() {
     if (!saved) return;
     const next = nodes.find((node) => node.id === nodeId);
     if (!next) return;
+    autoRetriesRef.current = 0;
+    setSaveError(null);
     setSelectedId(nodeId);
     setDraft(draftOf(next));
     updateSaveState("saved");
@@ -330,6 +416,8 @@ export default function OutlineDesigner() {
           parentId: null,
         });
         setOutline(next);
+        autoRetriesRef.current = 0;
+        setSaveError(null);
         setSelectedId(id);
         setDraft(
           draftOf(next.nodes.find((node) => node.id === id) as OutlineNode)
@@ -345,6 +433,8 @@ export default function OutlineDesigner() {
           parentId
         );
         setOutline(result.outline);
+        autoRetriesRef.current = 0;
+        setSaveError(null);
         setSelectedId(result.chapterId);
         setDraft(
           draftOf(
@@ -369,10 +459,10 @@ export default function OutlineDesigner() {
     nodeId: string,
     parentId: string | null,
     targetIndex: number
-  ) {
-    if (!root || !currentWorkId) return;
+  ): Promise<boolean> {
+    if (!root || !currentWorkId) return false;
     const saved = await flushDraft();
-    if (!saved) return;
+    if (!saved) return false;
     try {
       const next = await moveNode(
         root,
@@ -383,10 +473,20 @@ export default function OutlineDesigner() {
       );
       setOutline(next);
       updateSaveState("saved");
+      return true;
     } catch (err) {
       log.error("outline node move failed", err);
       toast.error("Library.toast.failed");
+      return false;
     }
+  }
+
+  async function handleMove(
+    nodeId: string,
+    parentId: string | null,
+    targetIndex: number
+  ): Promise<void> {
+    await moveOutlineNode(nodeId, parentId, targetIndex);
   }
 
   async function moveSelected(direction: -1 | 1) {
@@ -395,8 +495,12 @@ export default function OutlineDesigner() {
     const index = siblings.findIndex((node) => node.id === selectedNode.id);
     const targetIndex = index + direction;
     if (index < 0 || targetIndex < 0 || targetIndex >= siblings.length) return;
-    await moveOutlineNode(selectedNode.id, selectedNode.parentId, targetIndex);
-    toast.success("Outline.toast.moved");
+    const moved = await moveOutlineNode(
+      selectedNode.id,
+      selectedNode.parentId,
+      targetIndex
+    );
+    if (moved) toast.success("Outline.toast.moved");
   }
 
   async function deleteSelected() {
@@ -451,7 +555,7 @@ export default function OutlineDesigner() {
           file={outlineLoadError.file}
           backup={outlineLoadError.backup}
           onRetry={() => void reloadOutline().catch(() => undefined)}
-          onBack={back}
+          onBack={() => void handleBack()}
           backLabelKey="Outline.back"
         />
       </div>
@@ -483,7 +587,7 @@ export default function OutlineDesigner() {
             className="size-8 shrink-0"
             aria-label={t("Outline.back")}
             title={t("Outline.back")}
-            onClick={back}
+            onClick={() => void handleBack()}
           >
             <ArrowLeft className="icon-md" />
           </Button>
@@ -536,7 +640,7 @@ export default function OutlineDesigner() {
             nodes={nodes}
             selectedId={selectedId}
             onSelect={(nodeId) => void selectNode(nodeId)}
-            onMove={moveOutlineNode}
+            onMove={handleMove}
             onCreateVolume={() => openNodeDialog({ kind: "volume" })}
             onAddChapter={(parentId) =>
               openNodeDialog({ kind: "chapter", parentId })
@@ -551,10 +655,13 @@ export default function OutlineDesigner() {
             draft={draft}
             parentTitle={parentTitle}
             saveState={saveState}
+            errorDetail={saveError}
             canMoveUp={canMoveUp}
             canMoveDown={canMoveDown}
             onChange={updateDraft}
-            onSave={() => void saveSelected()}
+            onSave={() => void saveSelected({ manual: true })}
+            onDiscard={discardDraft}
+            onReload={() => void reloadSelected()}
             onDelete={() => {
               if (selectedNode) setPendingDeleteId(selectedNode.id);
             }}

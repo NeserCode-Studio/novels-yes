@@ -31,10 +31,13 @@ export interface OutlineNodeEditorProps {
   draft: OutlineNodeDraft | null;
   parentTitle: string;
   saveState: OutlineSaveState;
+  errorDetail?: string | null;
   canMoveUp: boolean;
   canMoveDown: boolean;
   onChange: (patch: Partial<OutlineNodeDraft>) => void;
   onSave: () => void;
+  onDiscard?: () => void;
+  onReload?: () => void;
   onDelete: () => void;
   onMoveUp: () => void;
   onMoveDown: () => void;
@@ -49,10 +52,13 @@ export default function OutlineNodeEditor({
   draft,
   parentTitle,
   saveState,
+  errorDetail,
   canMoveUp,
   canMoveDown,
   onChange,
   onSave,
+  onDiscard,
+  onReload,
   onDelete,
   onMoveUp,
   onMoveDown,
@@ -124,6 +130,39 @@ export default function OutlineNodeEditor({
           </Button>
         </div>
       </header>
+
+      {saveState === "error" ? (
+        <div
+          role="alert"
+          className="border-destructive/40 bg-destructive/5 flex flex-wrap items-center justify-between gap-2 border-b px-5 py-2 text-xs"
+        >
+          <div className="min-w-0">
+            <span className="text-destructive font-medium">
+              {t("Outline.error.banner")}
+            </span>
+            {errorDetail ? (
+              <span className="text-muted-foreground ml-2 break-all">
+                {errorDetail}
+              </span>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onDiscard ? (
+              <Button size="sm" variant="ghost" onClick={onDiscard}>
+                {t("Outline.action.discard")}
+              </Button>
+            ) : null}
+            {onReload ? (
+              <Button size="sm" variant="outline" onClick={onReload}>
+                {t("Outline.action.reload")}
+              </Button>
+            ) : null}
+            <Button size="sm" variant="outline" onClick={onSave}>
+              {t("Outline.action.retry")}
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       <div className="scrollbar-app min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-5 py-6">

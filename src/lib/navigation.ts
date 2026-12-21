@@ -5,8 +5,15 @@ import {
   requestWorkspaceEntry,
 } from "@/lib/workspace-open";
 
-export type AppPage =
-  "home" | "library" | "outline" | "editor" | "codex" | "mcp" | "trash";
+import {
+  APP_PAGE_LABEL_KEYS,
+  APP_PAGE_PATHS,
+  APP_PAGES,
+  type AppPage,
+} from "@/shared/pages";
+
+export { APP_PAGE_LABEL_KEYS, APP_PAGE_PATHS, APP_PAGES, type AppPage };
+
 export type PageTransitionDirection = "forward" | "back";
 
 export interface NavigationLocationState {
@@ -14,26 +21,6 @@ export interface NavigationLocationState {
   transition?: PageTransitionDirection;
   intent?: "create-work";
 }
-
-export const APP_PAGE_PATHS: Record<AppPage, string> = {
-  home: "/",
-  library: "/library",
-  outline: "/outline",
-  editor: "/editor",
-  codex: "/codex",
-  mcp: "/mcp",
-  trash: "/trash",
-};
-
-export const APP_PAGE_LABEL_KEYS: Record<AppPage, string> = {
-  home: "Command.turnto.home",
-  library: "Library.title",
-  outline: "Outline.page.title",
-  editor: "Editor.page.title",
-  codex: "Codex.library.title",
-  mcp: "Mcp.page.title",
-  trash: "Trash.title",
-};
 
 export function pageFromPath(pathname: string): AppPage {
   if (pathname.startsWith("/library")) return "library";

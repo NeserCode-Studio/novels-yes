@@ -1,6 +1,8 @@
 export const I18nTexts = {
   "en-US": {
-    "Titlebar.default.title": "App Template",
+    "App.quit.unsaved":
+      "Could not save the current work. The window stays open so nothing is lost.",
+    "Titlebar.default.title": "Novel.Yes",
     "Home.title": "Home",
     "Home.workspacePicker": "Workspaces",
     "Home.workspacePickerHint":
@@ -239,6 +241,7 @@ export const I18nTexts = {
     "Editor.input.operationLocked":
       "Input is locked while MCP writes to this chapter",
     "Editor.chapter.confirmRename": "Confirm",
+    "Editor.chapter.renameFailed": "Could not rename the chapter",
     "Editor.chapter.cancelRename": "Cancel",
     "Editor.card.mergeUnfinished":
       "This paragraph doesn't end with punctuation. Merge anyway?",
@@ -400,6 +403,9 @@ export const I18nTexts = {
     "Outline.action.moveDown": "Move down",
     "Outline.action.collapse": "Collapse volume",
     "Outline.action.expand": "Expand volume",
+    "Outline.action.discard": "Discard changes",
+    "Outline.action.reload": "Reload from disk",
+    "Outline.action.retry": "Retry",
     "Outline.node.volume": "Volume",
     "Outline.node.chapter": "Chapter",
     "Outline.node.title": "Title",
@@ -427,6 +433,7 @@ export const I18nTexts = {
     "Outline.status.saving": "Saving",
     "Outline.status.saved": "Saved",
     "Outline.status.error": "Save failed",
+    "Outline.error.banner": "Could not save this node.",
     "Outline.dialog.volumeTitle": "New volume",
     "Outline.dialog.chapterTitle": "New chapter",
     "Outline.dialog.nameLabel": "Name",
@@ -448,6 +455,10 @@ export const I18nTexts = {
     "Outline.toast.deleteFailed": "Could not delete this outline node",
     "Outline.toast.titleRequired": "A title is required",
     "Outline.toast.moved": "Order updated",
+    "Outline.toast.moveFailed": "Could not reorder the outline",
+    "Outline.toast.discarded": "Unsaved changes discarded",
+    "Outline.toast.reloaded": "Reloaded from disk",
+    "Outline.toast.reloadFailed": "Could not reload the outline",
     "Editor.title.placeholder": "Chapter title",
     "Editor.side.outline": "Outline",
     "Editor.side.add": "New",
@@ -1279,7 +1290,7 @@ export const I18nTexts = {
     "Mcp.task.operation.generic": "MCP operation",
 
     "About.title": "About {name}",
-    "About.tagline": "A Tauri + React application template",
+    "About.tagline": "A local novel-writing workspace",
     "About.version": "Version",
     "About.frontend": "Frontend",
     "About.identifier": "Identifier",
@@ -1287,7 +1298,8 @@ export const I18nTexts = {
     "About.copyright": "Released under the MIT License",
   },
   "zh-CN": {
-    "Titlebar.default.title": "应用模板",
+    "App.quit.unsaved": "当前内容未能保存，窗口已保持打开，避免丢稿。",
+    "Titlebar.default.title": "Novel.Yes",
     "Home.title": "首页",
     "Home.workspacePicker": "工作区",
     "Home.workspacePickerHint":
@@ -1514,6 +1526,7 @@ export const I18nTexts = {
     "Editor.input.operationProgress": "{chars} 字 · {chunks}/{total} 块",
     "Editor.input.operationLocked": "MCP 写入本章期间输入已锁定",
     "Editor.chapter.confirmRename": "确认",
+    "Editor.chapter.renameFailed": "章节改名失败",
     "Editor.chapter.cancelRename": "取消",
     "Editor.card.mergeUnfinished": "该段落末尾没有句读，仍要拼合吗？",
     "Editor.card.undoMerge": "撤销拼合",
@@ -1668,6 +1681,9 @@ export const I18nTexts = {
     "Outline.action.moveDown": "下移",
     "Outline.action.collapse": "折叠卷",
     "Outline.action.expand": "展开卷",
+    "Outline.action.discard": "放弃修改",
+    "Outline.action.reload": "从磁盘重新加载",
+    "Outline.action.retry": "重试",
     "Outline.node.volume": "卷",
     "Outline.node.chapter": "章",
     "Outline.node.title": "标题",
@@ -1692,6 +1708,7 @@ export const I18nTexts = {
     "Outline.status.saving": "保存中",
     "Outline.status.saved": "已保存",
     "Outline.status.error": "保存失败",
+    "Outline.error.banner": "这个节点没能保存。",
     "Outline.dialog.volumeTitle": "新建卷",
     "Outline.dialog.chapterTitle": "新建章",
     "Outline.dialog.nameLabel": "名称",
@@ -1711,6 +1728,10 @@ export const I18nTexts = {
     "Outline.toast.deleteFailed": "删除大纲节点失败",
     "Outline.toast.titleRequired": "请填写标题",
     "Outline.toast.moved": "顺序已更新",
+    "Outline.toast.moveFailed": "调整顺序失败",
+    "Outline.toast.discarded": "已放弃未保存的修改",
+    "Outline.toast.reloaded": "已从磁盘重新加载",
+    "Outline.toast.reloadFailed": "重新加载失败",
     "Editor.title.placeholder": "章节标题",
     "Editor.side.outline": "结构树",
     "Editor.side.add": "新建",
@@ -2481,7 +2502,7 @@ export const I18nTexts = {
     "Mcp.task.operation.generic": "MCP 操作",
 
     "About.title": "关于 {name}",
-    "About.tagline": "Tauri + React 桌面应用模板",
+    "About.tagline": "本地小说写作工作台",
     "About.version": "版本",
     "About.frontend": "前端运行时",
     "About.identifier": "应用标识",
