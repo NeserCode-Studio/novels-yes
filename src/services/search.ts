@@ -19,6 +19,7 @@ import { chapterSchema, type Chapter } from "@/shared/schema";
 import { chapterFile } from "./paths";
 import type { Entry } from "./codex";
 import { createLogger } from "@/lib/logger";
+import { mapWithConcurrency } from "@/lib/concurrency";
 
 const log = createLogger("SearchService");
 
@@ -78,6 +79,23 @@ export class SearchIndex {
   /** 素材条目变化后替换。 */
   syncCodex(entries: Entry[]): void {
     this.codex = entries;
+  }
+
+  /** 单章正文失效（保存、删除、MCP 写入）。 */
+  invalidateChapter(chapterId: string): void {
+    this.bodies.delete(chapterId);
+  }
+
+  /** 整部作品的正文缓存失效。 */
+  invalidateWork(workId: string): void {
+    for (const [chapterId, entry] of this.chapters) {
+      if (entry.workId === workId) this.bodies.delete(chapterId);
+    }
+  }
+
+  /** 全量正文缓存失效（保留标题，下次搜索按需重读）。 */
+  invalidateAll(): void {
+    this.bodies.clear();
   }
 
   /** 清空（切换工作区时调用）。 */
@@ -160,7 +178,7 @@ export class SearchIndex {
     return hits;
   }
 
-  /** 取章正文（进程内缓存）。 */
+  /** 取章正文（进程内缓存；读取失败不缓存，下次搜索重试）。 */
   private async bodyOf(
     fs2: FsBridge,
     chapterId: string,
@@ -169,18 +187,22 @@ export class SearchIndex {
     const cached = this.bodies.get(chapterId);
     if (cached !== undefined) return cached;
     let text = "";
+    let readable = false;
     try {
       const file = chapterFile(workId, chapterId);
       if (await fs2.exists(file)) {
         const parsed = chapterSchema.safeParse(
           JSON.parse(await fs2.readText(file))
         );
-        if (parsed.success) text = cardsText(parsed.data);
+        if (parsed.success) {
+          text = cardsText(parsed.data);
+          readable = true;
+        }
       }
     } catch (err) {
       log.warn("search: chapter unreadable", chapterId, err);
     }
-    this.bodies.set(chapterId, text);
+    if (readable) this.bodies.set(chapterId, text);
     return text;
   }
 }
@@ -215,7 +237,11 @@ function snippet(text: string, at: number, len: number): string {
  * 在磁盘上直接搜一部作品（不经索引）。
  *
  * 索引只覆盖当前打开的作品；这个函数用于跨作品搜索与索引失效时的兜底。
+ * 文件按批并行读取（每批 8 个），批内保持目录顺序，命中数达到上限即停，
+ * 结果与逐文件顺序扫描一致。
  */
+const SEARCH_WORK_BATCH = 8;
+
 export async function searchWork(
   root: string,
   workId: string,
@@ -232,33 +258,40 @@ export async function searchWork(
   } catch {
     return [];
   }
+  const names = files.filter((name) => name.endsWith(".json"));
   const out: SearchHit[] = [];
-  for (const name of files) {
-    if (!name.endsWith(".json")) continue;
-    try {
-      const parsed = chapterSchema.safeParse(
-        JSON.parse(
-          await fs2.readText(joinRel("works", workId, "chapters", name))
-        )
-      );
-      if (!parsed.success) continue;
-      const text = cardsText(parsed.data);
-      const lower = text.toLowerCase();
-      const at = lower.indexOf(q);
-      const titleHit = parsed.data.title.toLowerCase().includes(q);
-      if (at < 0 && !titleHit) continue;
-      out.push({
-        kind: "chapter",
-        id: parsed.data.id,
-        title: parsed.data.title,
-        workId,
-        workTitle,
-        snippet: at >= 0 ? snippet(text, at, q.length) : parsed.data.title,
-        count: countOccurrences(lower, q) + (titleHit ? 1 : 0),
-      });
-      if (out.length >= maxHits) break;
-    } catch (err) {
-      log.warn("searchWork: chapter unreadable", name, err);
+  for (let start = 0; start < names.length; start += SEARCH_WORK_BATCH) {
+    const batch = names.slice(start, start + SEARCH_WORK_BATCH);
+    const hits = await mapWithConcurrency(batch, SEARCH_WORK_BATCH, async (name) => {
+      try {
+        const parsed = chapterSchema.safeParse(
+          JSON.parse(
+            await fs2.readText(joinRel("works", workId, "chapters", name))
+          )
+        );
+        if (!parsed.success) return null;
+        const text = cardsText(parsed.data);
+        const lower = text.toLowerCase();
+        const at = lower.indexOf(q);
+        const titleHit = parsed.data.title.toLowerCase().includes(q);
+        if (at < 0 && !titleHit) return null;
+        return {
+          kind: "chapter" as const,
+          id: parsed.data.id,
+          title: parsed.data.title,
+          workId,
+          workTitle,
+          snippet: at >= 0 ? snippet(text, at, q.length) : parsed.data.title,
+          count: countOccurrences(lower, q) + (titleHit ? 1 : 0),
+        };
+      } catch (err) {
+        log.warn("searchWork: chapter unreadable", name, err);
+        return null;
+      }
+    });
+    for (const hit of hits) {
+      if (hit) out.push(hit);
+      if (out.length >= maxHits) return out;
     }
   }
   return out;

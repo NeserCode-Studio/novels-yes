@@ -41,6 +41,11 @@ import { useLibrary } from "@/contexts/library";
 import { useWorkspace } from "@/contexts/workspace";
 import { useAppNavigation } from "@/lib/navigation";
 import { createLogger } from "@/lib/logger";
+import {
+  matchesInvalidation,
+  notifyDataInvalidated,
+  subscribeDataInvalidated,
+} from "@/lib/data-events";
 import { describeDataFailure } from "@/services/data-integrity";
 import {
   listTrash,
@@ -77,7 +82,7 @@ export default function Trash() {
   const { t } = useI18n();
   const toast = useToast();
   const { root, isOpen } = useWorkspace();
-  const { works, refresh, bumpDataVersion } = useLibrary();
+  const { works, refresh } = useLibrary();
   const { back } = useAppNavigation();
   const [items, setItems] = useState<TrashItem[]>([]);
   const [query, setQuery] = useState("");
@@ -101,6 +106,16 @@ export default function Trash() {
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  /** MCP 写入回收站后同步列表。 */
+  useEffect(() => {
+    if (!root) return;
+    return subscribeDataInvalidated((detail) => {
+      if (matchesInvalidation(detail, { domains: ["trash"], root })) {
+        void reload();
+      }
+    });
+  }, [reload, root]);
 
   const counts = useMemo(() => {
     const next: Record<TrashFilter, number> = {
@@ -180,7 +195,12 @@ export default function Trash() {
         return;
       }
       await refresh();
-      bumpDataVersion();
+      notifyDataInvalidated({
+        domains: ["workspace", "works", "outline", "chapters", "trash"],
+        root,
+        workId: item.workId ?? null,
+        source: "maintenance",
+      });
       toast.success("Trash.restored");
       await reload();
     } finally {
@@ -256,7 +276,11 @@ export default function Trash() {
         toast.success("Trash.scanClean");
       }
       await refresh();
-      bumpDataVersion();
+      notifyDataInvalidated({
+        domains: ["workspace", "works", "outline", "chapters", "trash"],
+        root,
+        source: "maintenance",
+      });
       await reload();
     } catch (err) {
       log.error("deep scan failed", err);

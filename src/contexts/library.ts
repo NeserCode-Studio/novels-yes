@@ -51,18 +51,6 @@ export interface LibraryContextValue {
   unarchive: (workId: string) => Promise<void>;
   /** 删除作品：整部目录移入回收站，清单同步摘除。 */
   remove: (workId: string) => Promise<void>;
-  /**
-   * 磁盘数据版本号：任何绕过 React 直接落盘的改动都要 bump 一次。
-   *
-   * 结构树 provider 只在 [root, currentWorkId] 变化时装载。回收站恢复
-   * 是在作品库页做的，那条路径不经过任何 React 状态，编辑器里的
-   * outline 就会一直停在"已删除"的旧快照上——恢复完看不见，一刷新
-   * 才出现。把"数据变了"这件事变成一个可订阅的信号，比让每个改动方
-   * 记得去调 reload 可靠：后者漏一处就复现一次这个 bug。
-   */
-  dataVersion: number;
-  /** 通知其它 provider：磁盘数据已变更，应重新装载。 */
-  bumpDataVersion: () => void;
 }
 
 export const LibraryContext = createContext<LibraryContextValue>({
@@ -81,8 +69,6 @@ export const LibraryContext = createContext<LibraryContextValue>({
   archive: async () => {},
   unarchive: async () => {},
   remove: async () => {},
-  dataVersion: 0,
-  bumpDataVersion: () => {},
 });
 
 export function useLibrary(): LibraryContextValue {

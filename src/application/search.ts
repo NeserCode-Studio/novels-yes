@@ -1,10 +1,13 @@
 import { z } from "zod";
 
+import { mapWithConcurrency } from "@/lib/concurrency";
 import { requireRoot } from "./helpers";
 import { defineAppCommand } from "./types";
 import { loadEntries } from "@/services/codex";
 import { loadWorkspace, loadWork } from "@/services/workspace";
 import { MAX_HITS, searchWork, type SearchHit } from "@/services/search";
+
+const SEARCH_WORK_CONCURRENCY = 4;
 
 function snippet(text: string, query: string): string {
   const lower = text.toLowerCase();
@@ -48,18 +51,32 @@ const search = defineAppCommand({
     const hits: SearchHit[] = [];
 
     if (input.kind !== "codex") {
-      for (const workId of workIds) {
+      for (
+        let start = 0;
+        start < workIds.length;
+        start += SEARCH_WORK_CONCURRENCY
+      ) {
         if (hits.length >= input.max_hits) break;
-        const work = await loadWork(root, workId).catch(() => null);
-        if (!work) continue;
-        const found = await searchWork(
-          root,
-          workId,
-          work.title,
-          query,
-          input.max_hits - hits.length
+        const batch = workIds.slice(start, start + SEARCH_WORK_CONCURRENCY);
+        const found = await mapWithConcurrency(
+          batch,
+          SEARCH_WORK_CONCURRENCY,
+          async (workId) => {
+            const work = await loadWork(root, workId).catch(() => null);
+            if (!work) return [];
+            return searchWork(
+              root,
+              workId,
+              work.title,
+              query,
+              input.max_hits - hits.length
+            );
+          }
         );
-        hits.push(...found);
+        for (const list of found) {
+          hits.push(...list);
+          if (hits.length >= input.max_hits) break;
+        }
       }
     }
 

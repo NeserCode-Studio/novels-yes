@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { mapWithConcurrency } from "@/lib/concurrency";
 import { pageItems, requireRoot, requireWorkId } from "./helpers";
 import { getApplicationHost } from "./host";
 import { defineAppCommand } from "./types";
@@ -15,6 +16,8 @@ import {
 import { loadOutline } from "@/services/outline";
 import { loadStats } from "@/services/stats";
 import { reparagraphWork } from "@/services/chapter";
+
+const WORK_LIST_CONCURRENCY = 8;
 
 const workList = defineAppCommand({
   id: "novels_work_list",
@@ -45,18 +48,25 @@ const workList = defineAppCommand({
         : input.status === "archived"
           ? workspace.archived
           : [...workspace.order, ...workspace.archived];
-    const works = [];
-    for (const id of ids) {
-      try {
-        const work = await loadWork(root, id);
-        works.push({
-          ...work,
-          archived: workspace.archived.includes(id),
-        });
-      } catch {
-        // A broken work is reported through workspace_scan, not silently listed.
+    const loaded = await mapWithConcurrency(
+      ids,
+      WORK_LIST_CONCURRENCY,
+      async (id) => {
+        try {
+          const work = await loadWork(root, id);
+          return {
+            ...work,
+            archived: workspace.archived.includes(id),
+          };
+        } catch {
+          // A broken work is reported through workspace_scan, not silently listed.
+          return null;
+        }
       }
-    }
+    );
+    const works = loaded.filter(
+      (work): work is NonNullable<(typeof loaded)[number]> => work !== null
+    );
     return {
       workspace_alias: workspace.alias,
       current_work_id: context.workId,

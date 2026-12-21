@@ -66,6 +66,12 @@ import {
 } from "@/services/import";
 import { addNode as addOutlineNode } from "@/services/outline";
 import { createLogger } from "@/lib/logger";
+import { mapWithConcurrency } from "@/lib/concurrency";
+import {
+  matchesInvalidation,
+  notifyDataInvalidated,
+  subscribeDataInvalidated,
+} from "@/lib/data-events";
 import { navigationStateOf, useAppNavigation } from "@/lib/navigation";
 import type { Work } from "@/shared/schema";
 
@@ -115,8 +121,6 @@ export default function Library() {
     archive,
     unarchive,
     remove,
-    dataVersion,
-    bumpDataVersion,
     setWorkspaceAlias,
     setCurrentWorkId,
   } = useLibrary();
@@ -148,7 +152,7 @@ export default function Library() {
   const [aliasName, setAliasName] = useState("");
   const [wordCounts, setWordCounts] = useState<Record<string, number>>({});
   const [importOpen, setImportOpen] = useState(false);
-  const trashCount = useTrashCount(root, dataVersion);
+  const trashCount = useTrashCount(root);
   const createRequested =
     navigationStateOf(location.state).intent === "create-work";
   const legacyMaterialsView =
@@ -173,10 +177,8 @@ export default function Library() {
       const currentWorkspace = workspaceRef.current;
       const currentWorks = worksRef.current;
       if (!root || !currentWorkspace) return;
-      const next: Record<string, number> = {};
       const ids = [...currentWorkspace.order, ...currentWorkspace.archived];
-      for (let index = 0; index < ids.length; index += 1) {
-        const id = ids[index];
+      const counted = await mapWithConcurrency(ids, 4, async (id, index) => {
         const title = currentWorks[id]?.title ?? id;
         onProgress?.({ done: index, total: ids.length, title });
         try {
@@ -203,20 +205,20 @@ export default function Library() {
               });
             }
           );
-          next[id] = fromChapters || stats.workWords[id] || 0;
           if (fromChapters !== (stats.workWords[id] ?? 0)) {
             /* 回写修正，让下次打开不必重算。 */
             await recordWorkWords(root, id, fromChapters).catch(
               () => undefined
             );
           }
+          return [id, fromChapters || stats.workWords[id] || 0] as const;
         } catch (err) {
           log.warn("stats unreadable", id, err);
-          next[id] = 0;
+          return [id, 0] as const;
         }
-      }
+      });
       onProgress?.({ done: ids.length, total: ids.length });
-      setWordCounts(next);
+      setWordCounts(Object.fromEntries(counted));
     },
     [root]
   );
@@ -242,6 +244,24 @@ export default function Library() {
       }
     ).catch((err) => log.error("word count refresh failed", err));
   }, [loadWordCounts, orderKey, runLongTask, t]);
+
+  /** MCP 改了统计或作品清单时刷新字数缓存；本页自己的写入直接调用。 */
+  useEffect(() => {
+    if (!root) return;
+    return subscribeDataInvalidated((detail) => {
+      if (detail.source !== "mcp") return;
+      if (
+        matchesInvalidation(detail, {
+          domains: ["stats", "works", "chapters"],
+          root,
+        })
+      ) {
+        void loadWordCounts().catch((err) =>
+          log.error("word count refresh failed", err)
+        );
+      }
+    });
+  }, [loadWordCounts, root]);
 
   useEffect(() => {
     if (!isOpen || !root) {
@@ -418,7 +438,12 @@ export default function Library() {
           return next;
         }
       );
-      bumpDataVersion();
+      notifyDataInvalidated({
+        domains: ["chapters", "stats"],
+        root,
+        workId: dialog.workId,
+        source: "maintenance",
+      });
       log.info("work reparagraphed from settings", {
         workId: dialog.workId,
         ...report,
@@ -515,7 +540,12 @@ export default function Library() {
           await countWorkWords(root, work.id)
         );
         /* 作品库创建作品会立刻切换 currentWorkId，结构树可能已先读过空文件。 */
-        bumpDataVersion();
+        notifyDataInvalidated({
+          domains: ["workspace", "works", "outline", "chapters"],
+          root,
+          workId: work.id,
+          source: "maintenance",
+        });
         toast.success("Import.toast.imported");
         go("editor");
       }

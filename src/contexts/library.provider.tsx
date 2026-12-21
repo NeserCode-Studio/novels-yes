@@ -10,6 +10,8 @@ import { useWorkspace } from "./workspace";
 import { LibraryContext, type LibraryContextValue, type LibraryLoadError } from "./library";
 import { describeDataFailure } from "@/services/data-integrity";
 import { createLogger } from "@/lib/logger";
+import { mapWithConcurrency } from "@/lib/concurrency";
+import { readStorageItem, writeStorageItem } from "@/lib/storage";
 import {
   loadWorkspace,
   loadWork,
@@ -27,10 +29,11 @@ import { createFs } from "@/services/fs";
 
 const log = createLogger("LibraryProvider");
 const CURRENT_WORK_KEY = "novels-yes:current-work-by-workspace";
+const LOAD_CONCURRENCY = 8;
 
 function readCurrentWorkMap(): Record<string, string> {
   try {
-    const raw = localStorage.getItem(CURRENT_WORK_KEY);
+    const raw = readStorageItem(CURRENT_WORK_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -50,7 +53,7 @@ function persistCurrentWork(root: string, workId: string | null): void {
   const all = readCurrentWorkMap();
   if (workId) all[root] = workId;
   else delete all[root];
-  localStorage.setItem(CURRENT_WORK_KEY, JSON.stringify(all));
+  writeStorageItem(CURRENT_WORK_KEY, JSON.stringify(all));
 }
 
 /** 从磁盘重新装载清单与全部作品元数据。 */
@@ -58,26 +61,38 @@ async function reloadAll(root: string) {
   const ws = await loadWorkspace(root);
   const fs2 = createFs(root);
   const works: Record<string, Work> = {};
-  // 按清单顺序逐个读元数据；单部读失败不影响其它作品。
-  const ids = [...ws.order, ...ws.archived];
-  for (const id of ids) {
+  // 有界并发读元数据；结果按清单顺序落位，单部读失败不影响其它作品。
+  const ids = [...new Set([...ws.order, ...ws.archived])];
+  const loaded = await mapWithConcurrency(ids, LOAD_CONCURRENCY, async (id) => {
     try {
-      works[id] = await loadWork(root, id);
+      return await loadWork(root, id);
     } catch (err) {
       log.warn("work meta unreadable, skipping", id, err);
+      return null;
     }
+  });
+  for (const work of loaded) {
+    if (work) works[work.id] = work;
   }
   // 兜底：目录里存在但清单里没有的作品也列出来。
   const dirNames = (await fs2.exists(WORKS_DIR))
     ? await fs2.readDir(WORKS_DIR)
     : [];
-  for (const name of dirNames) {
-    if (works[name]) continue;
-    try {
-      works[name] = await loadWork(root, name);
-    } catch {
-      /* 目录内非作品文件，忽略 */
+  const extras = dirNames.filter((name) => !works[name]);
+  const extraWorks = await mapWithConcurrency(
+    extras,
+    LOAD_CONCURRENCY,
+    async (name) => {
+      try {
+        return await loadWork(root, name);
+      } catch {
+        /* 目录内非作品文件，忽略 */
+        return null;
+      }
     }
+  );
+  for (const work of extraWorks) {
+    if (work) works[work.id] = work;
   }
   return { ws, works };
 }
@@ -91,9 +106,6 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const [currentWorkId, setCurrentWorkIdState] = useState<string | null>(() =>
     root ? (readCurrentWorkMap()[root] ?? null) : null
   );
-  /** 磁盘数据版本：见 LibraryContextValue.dataVersion 的说明。 */
-  const [dataVersion, setDataVersion] = useState(0);
-  const bumpDataVersion = useCallback(() => setDataVersion((v) => v + 1), []);
 
   /** root 变化时重装；root 为 null 时清空。 */
   useEffect(() => {
@@ -286,8 +298,6 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       setWorks,
       setCurrentWorkId,
       refresh,
-      dataVersion,
-      bumpDataVersion,
       setWorkspaceAlias,
       create,
       updateWork,
@@ -302,8 +312,6 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       currentWorkId,
       works,
       refresh,
-      dataVersion,
-      bumpDataVersion,
       setWorkspaceAlias,
       create,
       updateWork,

@@ -15,6 +15,7 @@ import { useOutline } from "./outline";
 import { useCodex } from "./codex";
 import { SearchIndex, MAX_HITS, searchWork } from "@/services/search";
 import { createLogger } from "@/lib/logger";
+import { matchesInvalidation, subscribeDataInvalidated } from "@/lib/data-events";
 
 const log = createLogger("SearchProvider");
 
@@ -44,6 +45,26 @@ export function SearchProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     indexRef.current.syncCodex(entries);
   }, [entries]);
+
+  /* 正文保存或删除后失效缓存；结构树变化由上面的 syncChapters 重建。 */
+  useEffect(() => {
+    if (!root) {
+      indexRef.current.clear();
+      return;
+    }
+    return subscribeDataInvalidated((detail) => {
+      if (!matchesInvalidation(detail, { domains: ["chapters", "works"] })) {
+        return;
+      }
+      if (detail.chapterId) {
+        indexRef.current.invalidateChapter(detail.chapterId);
+      } else if (detail.workId) {
+        indexRef.current.invalidateWork(detail.workId);
+      } else {
+        indexRef.current.invalidateAll();
+      }
+    });
+  }, [root]);
 
   const search = useCallback(
     async (query: string) => {

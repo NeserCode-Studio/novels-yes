@@ -1,10 +1,13 @@
 import { z } from "zod";
 
+import { mapWithConcurrency } from "@/lib/concurrency";
 import { requireRoot, requireWorkId } from "./helpers";
 import { defineAppCommand } from "./types";
 import { loadStats, recordWorkWords, saveStats } from "@/services/stats";
 import { countWorkWords } from "@/services/chapter";
 import { loadWorkspace } from "@/services/workspace";
+
+const STATS_CONCURRENCY = 4;
 
 const statsGet = defineAppCommand({
   id: "novels_stats_get",
@@ -88,19 +91,21 @@ const statsRecalculate = defineAppCommand({
     const workIds = input.work_id
       ? [requireWorkId(context, input.work_id)]
       : [...workspace.order, ...workspace.archived];
-    const results = [];
-    for (let index = 0; index < workIds.length; index += 1) {
-      const workId = workIds[index];
-      const words = await countWorkWords(root, workId, (progress) => {
-        context.progress.report({
-          progress: index + progress.done,
-          total: workIds.length * Math.max(1, progress.total),
-          message: progress.title ?? workId,
+    const results = await mapWithConcurrency(
+      workIds,
+      STATS_CONCURRENCY,
+      async (workId, index) => {
+        const words = await countWorkWords(root, workId, (progress) => {
+          context.progress.report({
+            progress: index + progress.done,
+            total: workIds.length * Math.max(1, progress.total),
+            message: progress.title ?? workId,
+          });
         });
-      });
-      const stats = await recordWorkWords(root, workId, words);
-      results.push({ work_id: workId, words, stats });
-    }
+        const stats = await recordWorkWords(root, workId, words);
+        return { work_id: workId, words, stats };
+      }
+    );
     return { items: results, count: results.length };
   },
 });
