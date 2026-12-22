@@ -547,7 +547,11 @@ mod tests {
     #[test]
     fn rejects_absolute_path() {
         let root = std::env::temp_dir();
-        let err = resolve_inside(&root, r"C:\Windows\System32\drivers\etc\hosts");
+        #[cfg(windows)]
+        let child = root.join("outside.txt");
+        #[cfg(not(windows))]
+        let child = Path::new("/etc/hosts").to_path_buf();
+        let err = resolve_inside(&root, &child.to_string_lossy());
         assert!(err.is_err(), "expected absolute path to be rejected");
     }
 
