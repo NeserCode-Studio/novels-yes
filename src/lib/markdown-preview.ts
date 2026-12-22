@@ -80,16 +80,62 @@ export function parsePreviewMarkdown(source: string): PreviewBlock[] {
   return blocks;
 }
 
+/** 把行内 Markdown 拆成纯文本与强调片段，供预览和摘要共用。 */
+export type InlineToken =
+  | { kind: "text"; text: string }
+  | { kind: "code"; text: string }
+  | { kind: "strong"; text: string }
+  | { kind: "emphasis"; text: string }
+  | { kind: "link"; text: string };
+
+/*
+ * 同一位置先认代码、粗体、删除线，再认单星号/下划线斜体与链接，
+ * 避免把 `**` 误拆成两个斜体。下划线斜体要求词边界，避免误伤 snake_case。
+ */
+const inlinePattern =
+  /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*(?!\s)[^*\n]+(?<!\s)\*|(?<![A-Za-z0-9])_(?!\s)[^_\n]+(?<!\s)_(?![A-Za-z0-9])|!?\[[^\]\n]*\]\([^)\n]*\))/g;
+
+export function parseInlineMarkdown(text: string): InlineToken[] {
+  const tokens: InlineToken[] = [];
+  let offset = 0;
+  for (const match of text.matchAll(inlinePattern)) {
+    const index = match.index ?? 0;
+    if (index > offset) {
+      tokens.push({ kind: "text", text: text.slice(offset, index) });
+    }
+    const token = match[0];
+    if (token.startsWith("`")) {
+      tokens.push({ kind: "code", text: token.slice(1, -1) });
+    } else if (token.startsWith("**") || token.startsWith("__")) {
+      tokens.push({ kind: "strong", text: token.slice(2, -2) });
+    } else if (token.startsWith("~~")) {
+      tokens.push({ kind: "text", text: token.slice(2, -2) });
+    } else if (token.startsWith("*") || token.startsWith("_")) {
+      tokens.push({ kind: "emphasis", text: token.slice(1, -1) });
+    } else {
+      tokens.push({
+        kind: "link",
+        text: token.slice(token.indexOf("[") + 1, token.indexOf("]")),
+      });
+    }
+    offset = index + token.length;
+  }
+  if (offset < text.length) {
+    tokens.push({ kind: "text", text: text.slice(offset) });
+  }
+  return tokens;
+}
+
 export function markdownSummary(source: string): string {
   const blocks = parsePreviewMarkdown(source);
   const paragraph = blocks.find((block) => block.kind === "paragraph");
   const fallback = blocks.find((block) => block.kind === "list") ?? blocks[0];
   const block = paragraph ?? fallback;
   if (!block) return "";
-  return (block.kind === "list" ? block.items.join(" ") : block.text)
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/(`+|\*\*|__|~~)(.+?)\1/g, "$2")
-    .replace(/(^|\s)[*_]([^*_]+)[*_](?=\s|$|[，。！？；：、,.!?;:])/g, "$1$2")
+  const raw = block.kind === "list" ? block.items.join(" ") : block.text;
+  return parseInlineMarkdown(raw)
+    .map((token) => token.text)
+    .join("")
     .replace(/\s+/g, " ")
     .trim();
 }

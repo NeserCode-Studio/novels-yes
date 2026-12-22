@@ -1,37 +1,37 @@
 import { Fragment, type ReactNode } from "react";
-import { parsePreviewMarkdown } from "@/lib/markdown-preview";
+import {
+  parseInlineMarkdown,
+  parsePreviewMarkdown,
+} from "@/lib/markdown-preview";
 
 function inline(text: string): ReactNode[] {
-  const pattern =
-    /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|!?\[[^\]\n]*\]\([^)\n]*\))/g;
-  const result: ReactNode[] = [];
-  let offset = 0;
-  for (const match of text.matchAll(pattern)) {
-    const index = match.index!;
-    result.push(text.slice(offset, index));
-    const token = match[0];
-    if (token.startsWith("`")) {
-      result.push(
+  return parseInlineMarkdown(text).map((token, index) => {
+    if (token.kind === "code") {
+      return (
         <code
           key={index}
           className="bg-muted rounded px-1 font-mono text-[0.95em]"
         >
-          {token.slice(1, -1)}
+          {token.text}
         </code>
       );
-    } else if (token.startsWith("**") || token.startsWith("__")) {
-      result.push(
+    }
+    if (token.kind === "strong") {
+      return (
         <strong key={index} className="text-foreground/90 font-semibold">
-          {token.slice(2, -2)}
+          {token.text}
         </strong>
       );
-    } else {
-      result.push(token.slice(token.indexOf("[") + 1, token.indexOf("]")));
     }
-    offset = index + token.length;
-  }
-  result.push(text.slice(offset));
-  return result;
+    if (token.kind === "emphasis") {
+      return (
+        <em key={index} className="text-foreground/90 italic">
+          {token.text}
+        </em>
+      );
+    }
+    return <Fragment key={index}>{token.text}</Fragment>;
+  });
 }
 
 export function PlanningMarkdown({ text }: { text: string }) {

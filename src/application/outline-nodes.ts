@@ -1,11 +1,10 @@
 import { z } from "zod";
 
-import { mapWithConcurrency } from "@/lib/concurrency";
 import { AppError } from "./errors";
 import { requireRoot, requireWorkId } from "./helpers";
 import { defineAppCommand } from "./types";
 import {
-  loadEntry,
+  loadEntries,
   loadTypes,
   type Entry,
   type TypeConfig,
@@ -190,12 +189,13 @@ async function linkedMaterials(
     ),
   ];
   const uniqueEntryIds = [...new Set([...eventIds, ...linkedEntryIds])];
-  const loadedEntries = await mapWithConcurrency(uniqueEntryIds, 8, (id) =>
-    loadEntry(root, id)
-  );
-  const entryById = new Map(
-    uniqueEntryIds.map((id, index) => [id, loadedEntries[index]])
-  );
+  const entryById = new Map<string, Entry>();
+  if (uniqueEntryIds.length) {
+    const wanted = new Set(uniqueEntryIds);
+    for (const entry of await loadEntries(root)) {
+      if (wanted.has(entry.id)) entryById.set(entry.id, entry);
+    }
+  }
   const eventEntries = [...eventIds]
     .map((id) => entryById.get(id))
     .filter((entry): entry is Entry => Boolean(entry));
@@ -356,7 +356,9 @@ const volumeUpdate = defineAppCommand({
         ...(input.plot_summary !== undefined
           ? { plotSummary: input.plot_summary }
           : {}),
-        ...(input.collapsed !== undefined ? { collapsed: input.collapsed } : {}),
+        ...(input.collapsed !== undefined
+          ? { collapsed: input.collapsed }
+          : {}),
       },
       { expectedUpdatedAt: input.expected_updated_at }
     );
@@ -479,7 +481,9 @@ const sceneUpdate = defineAppCommand({
         ...(input.plot_summary !== undefined
           ? { plotSummary: input.plot_summary }
           : {}),
-        ...(input.collapsed !== undefined ? { collapsed: input.collapsed } : {}),
+        ...(input.collapsed !== undefined
+          ? { collapsed: input.collapsed }
+          : {}),
       },
       { expectedUpdatedAt: input.expected_updated_at }
     );

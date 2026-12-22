@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
@@ -49,13 +50,19 @@ interface MenuPosition {
 }
 
 const MENU_WIDTH = 208;
-const MENU_HEIGHT = 362;
+const MENU_MAX_HEIGHT = 360;
 
-function clampPosition(x: number, y: number): MenuPosition {
+function clampPosition(
+  x: number,
+  y: number,
+  height: number,
+  width = MENU_WIDTH
+): MenuPosition {
   const margin = 8;
+  const menuHeight = Math.min(height, MENU_MAX_HEIGHT);
   return {
-    x: Math.max(margin, Math.min(x, window.innerWidth - MENU_WIDTH - margin)),
-    y: Math.max(margin, Math.min(y, window.innerHeight - MENU_HEIGHT - margin)),
+    x: Math.max(margin, Math.min(x, window.innerWidth - width - margin)),
+    y: Math.max(margin, Math.min(y, window.innerHeight - menuHeight - margin)),
   };
 }
 
@@ -68,9 +75,27 @@ export function AppNavigationContextMenu({
   const { currentPage, backPage, back, go } = useAppNavigation();
   const { openSettings } = useSettingsDialog();
   const [position, setPosition] = useState<MenuPosition | null>(null);
+  const [trigger, setTrigger] = useState<MenuPosition | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const close = () => setPosition(null);
+  const close = () => {
+    setPosition(null);
+    setTrigger(null);
+  };
+
+  useLayoutEffect(() => {
+    if (!trigger || !menuRef.current) return;
+    const rect = menuRef.current.getBoundingClientRect();
+    const next = clampPosition(
+      trigger.x,
+      trigger.y,
+      rect.height || MENU_MAX_HEIGHT,
+      rect.width || MENU_WIDTH
+    );
+    setPosition((current) =>
+      current && current.x === next.x && current.y === next.y ? current : next
+    );
+  }, [trigger]);
 
   useEffect(() => {
     if (!position) return;
@@ -107,7 +132,9 @@ export function AppNavigationContextMenu({
     if (!(target instanceof Element)) return;
     if (target.closest(PRESERVE_SELECTOR)) return;
     event.preventDefault();
-    setPosition(clampPosition(event.clientX, event.clientY));
+    const point = { x: event.clientX, y: event.clientY };
+    setTrigger(point);
+    setPosition(clampPosition(point.x, point.y, MENU_MAX_HEIGHT));
   }
 
   function navigate(page: AppPage) {
@@ -127,8 +154,12 @@ export function AppNavigationContextMenu({
               ref={menuRef}
               role="menu"
               aria-label={t("Navigation.contextMenu")}
-              className="bg-popover text-popover-foreground fixed z-[100] w-52 rounded-md border p-1 shadow-lg"
-              style={{ left: position.x, top: position.y }}
+              className="bg-popover text-popover-foreground fixed z-[100] w-52 overflow-y-auto rounded-md border p-1 shadow-lg"
+              style={{
+                left: position.x,
+                top: position.y,
+                maxHeight: MENU_MAX_HEIGHT,
+              }}
             >
               <button
                 type="button"
