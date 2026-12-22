@@ -17,6 +17,7 @@ import { loadOutline } from "./outline";
 import { loadWork } from "./workspace";
 import { failCorruptFile } from "./data-integrity";
 import { chapterSchema, type OutlineNode } from "@/shared/schema";
+import { orderedChapterNodes } from "@/lib/outline-sequence";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("ExportService");
@@ -78,8 +79,10 @@ function formatBody(text: string, opts: ExportOptions): string {
 /**
  * 组装导出文本。
  *
- * 章按 outline 的 `order` 升序，而不是文件名——文件名是 uuid，
- * 顺序信息只在结构树里。
+ * 章按结构树的视觉顺序展开，而不是文件名或扁平 order——文件名是 uuid；
+ * `order` 只是同级局部序号，不同卷都会从 0 开始，把所有章拍平后直接按
+ * order 排会把 A 卷第一章、B 卷第一章排到一起。顶层卷与游离章共用
+ * order 序列，卷内章再按各自 order 展开。
  */
 export async function buildExportText(
   root: string,
@@ -95,10 +98,12 @@ export async function buildExportText(
   const nl = opts.newline === "crlf" ? "\r\n" : "\n";
   const fs2 = createFs(root);
 
-  let chapters = outline.nodes
-    .filter((n) => n.type === "chapter")
-    .sort((a, b) => a.order - b.order);
-  if (onlyChapterId) chapters = chapters.filter((n) => n.id === onlyChapterId);
+  const chapters = outline.nodes.filter((n) => n.type === "chapter");
+  const volumes = outline.nodes.filter((n) => n.type === "volume");
+  let orderedChapters = orderedChapterNodes(chapters, volumes);
+  if (onlyChapterId) {
+    orderedChapters = orderedChapters.filter((n) => n.id === onlyChapterId);
+  }
 
   /* 卷标题：只在该卷第一章之前输出一次。 */
   const volumeTitleFor = (node: OutlineNode): OutlineNode | null => {
@@ -108,13 +113,13 @@ export async function buildExportText(
     );
     return vol ?? null;
   };
-  let lastVolume: string | null = null;
+  let lastVolumeId: string | null = null;
 
   const blocks: string[] = [];
   if (opts.format === "md") {
     blocks.push(formatTitle(work.title, opts.titleFormat, 1));
   }
-  for (const node of chapters) {
+  for (const node of orderedChapters) {
     const rel = joinRel("works", workId, "chapters", node.id + ".json");
     const exists = await fs2.exists(rel).catch(() => false);
     if (!exists) {
@@ -125,7 +130,7 @@ export async function buildExportText(
     try {
       const parsed = chapterSchema.parse(JSON.parse(raw));
       const vol = volumeTitleFor(node);
-      if (vol && vol.title.trim() !== lastVolume) {
+      if (vol && vol.id !== lastVolumeId) {
         blocks.push(
           opts.format === "md"
             ? formatTitle(vol.title, opts.titleFormat, 2)
@@ -133,7 +138,7 @@ export async function buildExportText(
         );
         const preface = vol.preface.trim();
         if (preface) blocks.push(formatBody(preface, opts));
-        lastVolume = vol.title.trim();
+        lastVolumeId = vol.id;
       }
       if (opts.includeChapterTitle || opts.format === "md") {
         blocks.push(
