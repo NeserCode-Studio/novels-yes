@@ -46,6 +46,13 @@ fn toggle_main_window(app: &tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let mut context = tauri::generate_context!();
+    if cfg!(target_os = "windows") {
+        context.config_mut().app.app_directories_override = Some(
+            tauri::utils::config::AppDirectoriesOverride::Root("./app-data".into()),
+        );
+    }
+
     tauri::Builder::default()
         .setup(|app| {
             app.manage(mcp::McpManager::default());
@@ -131,6 +138,6 @@ pub fn run() {
             zhuque_ai::zhuque_ai_config_clear,
             zhuque_ai::zhuque_ai_detect,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }

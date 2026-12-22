@@ -65,7 +65,7 @@ pnpm tauri dev
 pnpm tauri build
 ```
 
-构建完成后，安装包位于 `src-tauri/target/release/bundle/`。
+构建完成后，安装包位于 `src-tauri/target/release/bundle/`；同时会在 `bundle/portable/` 生成便携 ZIP（`novels-yes_<version>_<arch>-portable.zip`）。便携版解压后，应用数据默认保存在可执行文件旁的 `app-data/` 目录（缓存和日志分别位于其下的 `caches/`、`logs/`），可以整体移动或备份。
 
 ### 开发检查
 
@@ -125,6 +125,8 @@ Word、RTF 等专有格式请先另存为纯文本或 Markdown。
 
 > [!IMPORTANT]
 > 备份时请备份整个工作区文件夹。`chapters/<章节ID>.json` 是章节内容的唯一事实来源，`texts/` 下的文本是导出视图；只备份 TXT 可能会漏掉段落卡片和版本历史。
+
+应用自身的运行数据（MCP 凭据、WebView 本地存储、缓存和日志）在 Windows 安装版与便携版中默认保存在安装位置或可执行文件旁的 `app-data/`，不写入小说工作区；迁移或备份便携版时请一并保留该目录。
 
 你可以把工作区文件夹复制到移动硬盘、本地网络盘或纳入自己的 Git 备份。
 迁移工作区时，请使用应用内的“迁移工作区”功能。

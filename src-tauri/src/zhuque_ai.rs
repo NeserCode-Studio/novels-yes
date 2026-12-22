@@ -4,7 +4,8 @@ use keyring::{Entry, Error as KeyringError};
 use serde::{Deserialize, Serialize};
 use tauri_plugin_http::reqwest::{Client, StatusCode};
 
-const KEYRING_SERVICE: &str = "com.novels-yes.app";
+const KEYRING_SERVICE: &str = "io.ncs.novels-yes";
+const LEGACY_KEYRING_SERVICE: &str = "com.novels-yes.app";
 const KEYRING_USER: &str = "zhuque-ai-api-key";
 const ZHUQUE_ENDPOINT: &str = "https://ai-gateway.edgeone.link/v1/providers/zhuque-text/classify";
 
@@ -112,6 +113,10 @@ fn credential_entry() -> Result<Entry, ZhuqueAiError> {
     Entry::new(KEYRING_SERVICE, KEYRING_USER).map_err(ZhuqueAiError::credential_store)
 }
 
+fn legacy_credential_entry() -> Result<Entry, ZhuqueAiError> {
+    Entry::new(LEGACY_KEYRING_SERVICE, KEYRING_USER).map_err(ZhuqueAiError::credential_store)
+}
+
 fn mask_key(api_key: &str) -> String {
     let chars: Vec<char> = api_key.chars().collect();
     if chars.len() <= 4 {
@@ -123,6 +128,11 @@ fn mask_key(api_key: &str) -> String {
 
 fn read_api_key() -> Result<Option<String>, ZhuqueAiError> {
     match credential_entry()?.get_password() {
+        Ok(api_key) if !api_key.trim().is_empty() => return Ok(Some(api_key)),
+        Ok(_) | Err(KeyringError::NoEntry) => {}
+        Err(error) => return Err(ZhuqueAiError::credential_store(error)),
+    }
+    match legacy_credential_entry()?.get_password() {
         Ok(api_key) if !api_key.trim().is_empty() => Ok(Some(api_key)),
         Ok(_) | Err(KeyringError::NoEntry) => Ok(None),
         Err(error) => Err(ZhuqueAiError::credential_store(error)),
@@ -185,15 +195,21 @@ pub fn zhuque_ai_config_set(api_key: String) -> Result<ZhuqueAiConfig, ZhuqueAiE
     credential_entry()?
         .set_password(api_key)
         .map_err(ZhuqueAiError::credential_store)?;
+    if let Ok(entry) = legacy_credential_entry() {
+        let _ = entry.delete_credential();
+    }
     Ok(config_from_key(Some(api_key)))
 }
 
 #[tauri::command]
 pub fn zhuque_ai_config_clear() -> Result<ZhuqueAiConfig, ZhuqueAiError> {
-    match credential_entry()?.delete_credential() {
-        Ok(()) | Err(KeyringError::NoEntry) => Ok(config_from_key(None)),
-        Err(error) => Err(ZhuqueAiError::credential_store(error)),
+    for entry in [credential_entry()?, legacy_credential_entry()?] {
+        match entry.delete_credential() {
+            Ok(()) | Err(KeyringError::NoEntry) => {}
+            Err(error) => return Err(ZhuqueAiError::credential_store(error)),
+        }
     }
+    Ok(config_from_key(None))
 }
 
 #[tauri::command]

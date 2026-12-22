@@ -1,7 +1,7 @@
 {
   "name": "novels-yes",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0-beta.1",
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "preview": "vite preview",
     "tauri": "tauri",
+    "package:portable": "node scripts/package-portable.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:mcp": "node tests/mcp/live-regression.mjs",

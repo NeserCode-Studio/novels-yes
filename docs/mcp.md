@@ -42,8 +42,9 @@ The token belongs to one workspace. Switching, migrating or deleting the
 workspace ends the current MCP session. Reopening the new workspace requires
 the configuration and token shown in its own title-bar MCP menu.
 
-The application stores each workspace token under its user configuration
-directory and reuses it on ordinary restarts. Only the explicit **Regenerate
+The application stores each workspace token under its `app-data` directory
+next to the executable (the app configuration directory is overridden to that
+folder) and reuses it on ordinary restarts. Only the explicit **Regenerate
 token** action rotates it. For this local project connection, the configured
 token is also kept in the ignored root `.env`; `.mcp.json` is ignored as local
 client configuration. If you regenerate the token, update both local files
