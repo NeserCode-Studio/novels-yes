@@ -115,10 +115,12 @@ shows the received text and is locked until the operation settles.
 ## Task Queue
 
 Tool calls execute through a single serial queue. A new call starts at least
-1.2 seconds after the previous call started, and write refreshes remain inside
-the same queue slot. Additional calls stay queued and appear as `Queued` in
-task feedback. Resource reads and prompt expansion bypass the command queue so
-context loading remains responsive.
+1.2 seconds after the previous call started. Once a write command finishes, its
+response is returned and the queue slot is released; the refresh that reloads
+affected state runs afterwards on a separate serial refresh chain, so the next
+call does not wait for a full reload. Additional calls stay queued and appear
+as `Queued` in task feedback. Resource reads and prompt expansion bypass the
+command queue so context loading remains responsive.
 
 ## Task Feedback
 

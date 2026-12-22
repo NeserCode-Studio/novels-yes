@@ -49,6 +49,7 @@ import {
 } from "./presentation";
 import { getMcpPrompt } from "./prompts";
 import { planMcpRefresh } from "./refresh";
+import { RefreshQueue } from "./refresh-queue";
 import { readMcpResource } from "./resources";
 import { errorResponse, successResponse } from "./result";
 import {
@@ -202,6 +203,7 @@ export function McpBridgeProvider({ children }: { children: ReactNode }) {
     () => new TaskQueue(MAX_CONCURRENT_TASKS, MIN_TASK_START_INTERVAL_MS),
     []
   );
+  const refreshQueue = useMemo(() => new RefreshQueue(), []);
   const state = useRef<BridgeState>({
     root: workspace.root,
     workId: library.currentWorkId,
@@ -552,21 +554,6 @@ export function McpBridgeProvider({ children }: { children: ReactNode }) {
             markMcpEditorOperationRunning(editorOperationId);
           }
           const result = await command.execute(parsed.data, context);
-          if (!command.annotations?.readOnlyHint) {
-            updateActivity(payload.request_id, {
-              refreshing: true,
-              detail: undefined,
-            });
-            try {
-              await refreshAfterWrite(command.id, parsed.data, result);
-            } catch (err) {
-              log.warn("MCP refresh after write failed", {
-                requestId: payload.request_id,
-                toolName: command.id,
-                err,
-              });
-            }
-          }
           await sendResponse(
             successResponse(
               payload.request_id,
@@ -578,6 +565,22 @@ export function McpBridgeProvider({ children }: { children: ReactNode }) {
         });
         if (editorOperationId) {
           finishMcpEditorOperation(editorOperationId, "completed");
+        }
+        if (!command.annotations?.readOnlyHint) {
+          updateActivity(payload.request_id, {
+            refreshing: true,
+            detail: undefined,
+          });
+          await refreshQueue.enqueue(
+            () => refreshAfterWrite(command.id, parsed.data, data),
+            (err) => {
+              log.warn("MCP refresh after write failed", {
+                requestId: payload.request_id,
+                toolName: command.id,
+                err,
+              });
+            }
+          );
         }
         finishActivity(payload.request_id, "completed", {
           resultCount: countActivityResult(command.id, data),
@@ -747,7 +750,7 @@ export function McpBridgeProvider({ children }: { children: ReactNode }) {
       for (const controller of activeControllers.values()) controller.abort();
       activeControllers.clear();
     };
-  }, [taskQueue]);
+  }, [taskQueue, refreshQueue]);
 
   return children;
 }
