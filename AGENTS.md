@@ -12,7 +12,7 @@
 
 ## Implementation of Plans and Strategies
 
-1. The plan authority is the Workspace project `Novel.Yes` (`project-c3b3ef84-5991-4395-8f02-4ef014740fbb`), main plan document `novels-plan-main`. Read it through the registered `workspace_maaj` MCP connection.
+1. The plan authority is the Workspace project `Novel.Yes` (`project-c3b3ef84-5991-4395-8f02-4ef014740fbb`), main plan document `novels-plan-main`. Read it through the registered `workspace_novels_yes` MCP connection available in Codex and the project-local Claude Code configuration.
 2. Keep `.agent/plan.md` as a thin index only: project ID, connection method, main plan ID, and local evidence entry points. Do not maintain a parallel copy of the plan body there.
 3. Historical archives under `.agent/plan.v{x}-archive/`, `.agent/plan.v{x}.md`, `.agent/plans/`, and sync evidence under `.agent/timeline-mcp/` are source snapshots. They are not the current plan and are not automatically synced.
 4. During normal iteration, read the library main plan and cited documents first, then the specific code or files they index.
