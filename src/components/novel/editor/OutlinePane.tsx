@@ -1,12 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type SetStateAction,
-} from "react";
-import { useLocalStorageState } from "ahooks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
   BookOpen,
@@ -53,7 +45,7 @@ import {
   HoverCardContent,
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
-import { useI18n } from "@/composables";
+import { useI18n, useToast } from "@/composables";
 import { useLibrary } from "@/contexts/library";
 import { useOutline } from "@/contexts/outline";
 import { useThemeContext } from "@/contexts/theme";
@@ -77,6 +69,7 @@ import {
   siblingsForParent,
 } from "@/lib/outline-move";
 import { markdownSummary } from "@/lib/markdown-preview";
+import { errorMessage } from "@/application/errors";
 
 import ChapterMetaDialog from "./ChapterMetaDialog";
 import { ChapterLinkDialog } from "./ChapterLinkDialog";
@@ -84,7 +77,6 @@ import CreateNodeDialog from "./CreateNodeDialog";
 import { useJumpHighlight } from "@/hooks/useJumpHighlight";
 
 const log = createLogger("OutlinePane");
-const VOLUME_COLLAPSE_KEY = "novels-yes:editor:volume-collapsed";
 
 type ChapterEmotionStatus = {
   count: number;
@@ -122,6 +114,7 @@ export interface OutlinePaneProps {
       synopsis?: string;
       preface?: string;
       plotSummary?: string;
+      collapsed?: boolean;
     }
   ) => Promise<void>;
   /** 删除整卷（连同其下所有章进回收站）；父级负责确认与落盘。 */
@@ -690,6 +683,7 @@ export default function OutlinePane({
   onDeleteVolume,
 }: OutlinePaneProps) {
   const { t } = useI18n();
+  const toast = useToast();
   const { theme } = useThemeContext();
   const { root } = useWorkspace();
   /*
@@ -712,27 +706,6 @@ export default function OutlinePane({
 
   /** 新建卷对话框。 */
   const [volumeDialog, setVolumeDialog] = useState(false);
-  const [collapsedByWork, setCollapsedByWork] = useLocalStorageState<
-    Record<string, Record<string, boolean>>
-  >(VOLUME_COLLAPSE_KEY, { defaultValue: {} });
-  const collapsed = currentWorkId
-    ? (collapsedByWork?.[currentWorkId] ?? {})
-    : {};
-  const collapsedRef = useRef(collapsed);
-  collapsedRef.current = collapsed;
-  const setCollapsed = useCallback(
-    (next: SetStateAction<Record<string, boolean>>) => {
-      if (!currentWorkId) return;
-      setCollapsedByWork((previous) => {
-        const all = previous ?? {};
-        const current = all[currentWorkId] ?? {};
-        const value = typeof next === "function" ? next(current) : next;
-        if (value === current) return all;
-        return { ...all, [currentWorkId]: value };
-      });
-    },
-    [currentWorkId, setCollapsedByWork]
-  );
   /** 新建章节对话框的目标父级，undefined 表示未打开。 */
   const [chapterDialogIn, setChapterDialogIn] = useState<
     string | null | undefined
@@ -909,9 +882,25 @@ export default function OutlinePane({
     const selected = nodeById.get(readingChapterId);
     return selected?.type === "chapter" ? selected : null;
   }, [nodeById, readingChapterId]);
+  const updateVolumeCollapsed = useCallback(
+    async (volumeId: string, collapsed: boolean): Promise<boolean> => {
+      try {
+        await onUpdateNode(volumeId, { collapsed });
+        return true;
+      } catch (error) {
+        log.error("volume collapsed update failed", error);
+        toast.error("Outline.toast.saveFailed", {
+          description: errorMessage(error),
+        });
+        return false;
+      }
+    },
+    [onUpdateNode, toast]
+  );
+  const updateVolumeCollapsedRef = useRef(updateVolumeCollapsed);
+  updateVolumeCollapsedRef.current = updateVolumeCollapsed;
   const allVolumesCollapsed =
-    volumes.length > 0 &&
-    volumes.every((volume) => Boolean(collapsed[volume.id]));
+    volumes.length > 0 && volumes.every((volume) => volume.collapsed);
   /** 章节点 DOM：位置法算插入下标时要读实时矩形。 */
   const nodeEls = useRef(new Map<string, HTMLElement>());
   const { highlightId, jumpTo } = useJumpHighlight("data-outline-chapter");
@@ -922,14 +911,14 @@ export default function OutlinePane({
     const node = nodeById.get(currentChapterId);
     if (node?.type !== "chapter") return;
     const parentVolumeId = node.parentId;
-    if (parentVolumeId && collapsedRef.current[parentVolumeId]) {
-      setCollapsed((previous) => ({
-        ...previous,
-        [parentVolumeId]: false,
-      }));
+    const parentVolume = parentVolumeId
+      ? nodeById.get(parentVolumeId)
+      : undefined;
+    if (parentVolumeId && parentVolume?.collapsed) {
+      void updateVolumeCollapsedRef.current(parentVolumeId, false);
     }
     jumpTo(currentChapterId);
-  }, [currentChapterId, jumpTo, nodeById, setCollapsed]);
+  }, [currentChapterId, jumpTo, nodeById]);
   /**
    * 拖拽开始那一刻的布局快照（元素自身几何，不含 sortable 的 transform）。
    *
@@ -1145,11 +1134,11 @@ export default function OutlinePane({
       targetParentId,
       index,
     });
-    void Promise.resolve(
-      onMoveNode(nodeId, targetParentId, index)
-    ).catch(() => {
-      /* 上层已经显示错误提示；这里只防止拖拽回调留下未处理的 rejection。 */
-    });
+    void Promise.resolve(onMoveNode(nodeId, targetParentId, index)).catch(
+      () => {
+        /* 上层已经显示错误提示；这里只防止拖拽回调留下未处理的 rejection。 */
+      }
+    );
     layoutAtStart.current = null;
   }
 
@@ -1341,15 +1330,19 @@ export default function OutlinePane({
                 ? t("Editor.volume.expandAll")
                 : t("Editor.volume.collapseAll")
             }
-            onClick={() =>
-              setCollapsed(
-                allVolumesCollapsed
-                  ? {}
-                  : Object.fromEntries(
-                      volumes.map((volume) => [volume.id, true])
-                    )
-              )
-            }
+            onClick={() => {
+              const nextCollapsed = !allVolumesCollapsed;
+              void (async () => {
+                for (const volume of volumes) {
+                  if (Boolean(volume.collapsed) === nextCollapsed) continue;
+                  const updated = await updateVolumeCollapsed(
+                    volume.id,
+                    nextCollapsed
+                  );
+                  if (!updated) break;
+                }
+              })();
+            }}
           >
             {allVolumesCollapsed ? (
               <ChevronsUpDown className="icon-sm" />
@@ -1436,7 +1429,7 @@ export default function OutlinePane({
                 }
 
                 const volume = item;
-                const isCollapsed = collapsed[volume.id];
+                const isCollapsed = volume.collapsed;
                 return (
                   <DropZone
                     key={volume.id}
@@ -1475,16 +1468,12 @@ export default function OutlinePane({
                         else nodeEls.current.delete(volume.id);
                       }}
                       onToggle={() =>
-                        setCollapsed((prev) => ({
-                          ...prev,
-                          [volume.id]: !prev[volume.id],
-                        }))
+                        void updateVolumeCollapsed(volume.id, !volume.collapsed)
                       }
                       onOpenCurrentChapter={() => {
-                        setCollapsed((prev) => ({
-                          ...prev,
-                          [volume.id]: false,
-                        }));
+                        if (volume.collapsed) {
+                          void updateVolumeCollapsed(volume.id, false);
+                        }
                         if (selectedChapter) {
                           onSelectChapter(selectedChapter.id);
                         }

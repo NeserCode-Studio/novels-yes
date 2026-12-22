@@ -96,7 +96,10 @@ import DataErrorPanel from "@/components/framework/DataErrorPanel";
 import { adjustWorkWords, recordWorkWords } from "@/services/stats";
 import { createLogger } from "@/lib/logger";
 import { useAppNavigation } from "@/lib/navigation";
-import { matchesInvalidation, subscribeDataInvalidated } from "@/lib/data-events";
+import {
+  matchesInvalidation,
+  subscribeDataInvalidated,
+} from "@/lib/data-events";
 import { orderedChapterNodes } from "@/lib/outline-sequence";
 import type { Chapter } from "@/shared/schema";
 
@@ -532,6 +535,7 @@ export default function Editor() {
         synopsis?: string;
         preface?: string;
         plotSummary?: string;
+        collapsed?: boolean;
       }
     ) => {
       if (!root || !currentWorkId) return;
@@ -543,7 +547,11 @@ export default function Editor() {
       }
       const nextPatch =
         node.type === "volume"
-          ? { preface: patch.preface, plotSummary: patch.plotSummary }
+          ? {
+              preface: patch.preface,
+              plotSummary: patch.plotSummary,
+              collapsed: patch.collapsed,
+            }
           : {
               status: patch.status,
               synopsis: patch.synopsis,
@@ -676,7 +684,16 @@ export default function Editor() {
         });
       }
     },
-    [root, currentWorkId, volumes, chapters, chapter, setOutline, selectChapter, toast]
+    [
+      root,
+      currentWorkId,
+      volumes,
+      chapters,
+      chapter,
+      setOutline,
+      selectChapter,
+      toast,
+    ]
   );
 
   /*

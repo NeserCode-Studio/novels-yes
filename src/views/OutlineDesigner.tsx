@@ -357,7 +357,9 @@ export default function OutlineDesigner() {
         next.nodes.filter((node) => node.type !== "scene")
       );
       const nextSelected =
-        available.find((node) => node.id === selectedId) ?? available[0] ?? null;
+        available.find((node) => node.id === selectedId) ??
+        available[0] ??
+        null;
       autoRetriesRef.current = 0;
       setSaveError(null);
       setSelectedId(nextSelected?.id ?? null);
@@ -488,6 +490,25 @@ export default function OutlineDesigner() {
   ): Promise<void> {
     await moveOutlineNode(nodeId, parentId, targetIndex);
   }
+
+  const toggleVolumeCollapsed = useCallback(
+    async (nodeId: string, collapsed: boolean) => {
+      if (!root || !currentWorkId) return;
+      try {
+        setOutline(
+          await saveOutlineNodeFields(root, currentWorkId, nodeId, {
+            collapsed,
+          })
+        );
+      } catch (err) {
+        log.error("outline volume collapse failed", err);
+        toast.error("Outline.toast.saveFailed", {
+          description: errorMessage(err),
+        });
+      }
+    },
+    [root, currentWorkId, setOutline, toast]
+  );
 
   async function moveSelected(direction: -1 | 1) {
     if (!selectedNode) return;
@@ -646,6 +667,9 @@ export default function OutlineDesigner() {
               openNodeDialog({ kind: "chapter", parentId })
             }
             onDelete={setPendingDeleteId}
+            onToggleCollapse={(nodeId, collapsed) =>
+              void toggleVolumeCollapsed(nodeId, collapsed)
+            }
           />
         </aside>
 

@@ -251,6 +251,7 @@ export interface OutlineDesignerTreeProps {
   onCreateVolume: () => void;
   onAddChapter: (parentId: string | null) => void;
   onDelete: (nodeId: string) => void;
+  onToggleCollapse: (nodeId: string, collapsed: boolean) => void;
 }
 
 export default function OutlineDesignerTree({
@@ -261,9 +262,9 @@ export default function OutlineDesignerTree({
   onCreateVolume,
   onAddChapter,
   onDelete,
+  onToggleCollapse,
 }: OutlineDesignerTreeProps) {
   const { t } = useI18n();
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [activeId, setActiveId] = useState<string | null>(null);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
@@ -422,7 +423,7 @@ export default function OutlineDesignerTree({
                   }
 
                   const children = chaptersByParent.get(node.id) ?? [];
-                  const isCollapsed = collapsed[node.id] ?? false;
+                  const isCollapsed = node.collapsed;
                   return (
                     <div key={node.id} className="min-w-0">
                       <SortableRow
@@ -432,10 +433,7 @@ export default function OutlineDesignerTree({
                         childCount={children.length}
                         onSelect={() => onSelect(node.id)}
                         onToggle={() =>
-                          setCollapsed((previous) => ({
-                            ...previous,
-                            [node.id]: !previous[node.id],
-                          }))
+                          onToggleCollapse(node.id, !node.collapsed)
                         }
                         onAddChapter={() => onAddChapter(node.id)}
                         onDelete={() => onDelete(node.id)}
