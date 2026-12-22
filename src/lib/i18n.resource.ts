@@ -610,6 +610,8 @@ export const I18nTexts = {
     "Codex.type.delete": "Delete type",
     "Codex.type.deleteConfirm":
       "Delete this custom type? Its field template will be removed.",
+    "Codex.type.deleteConfirmHint": 'Type "{name}" to confirm deletion.',
+    "Codex.type.deleteConfirmPlaceholder": "Enter the type name",
     "Codex.type.danger": "Type settings",
     "Codex.type.moveUp": "Move up",
     "Codex.type.moveDown": "Move down",
@@ -1865,6 +1867,8 @@ export const I18nTexts = {
     "Codex.type.deleteHint": "自定义类型没有条目时才能删除。",
     "Codex.type.delete": "删除类型",
     "Codex.type.deleteConfirm": "删除这个自定义类型？它的字段模板也会被移除。",
+    "Codex.type.deleteConfirmHint": "输入“{name}”以确认删除。",
+    "Codex.type.deleteConfirmPlaceholder": "输入类型名称",
     "Codex.type.danger": "类型设置",
     "Codex.type.moveUp": "上移",
     "Codex.type.moveDown": "下移",

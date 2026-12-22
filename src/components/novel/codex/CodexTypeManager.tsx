@@ -348,6 +348,7 @@ export function CodexTypeManager({
   const [newLabel, setNewLabel] = useState("");
   const [newTargetTypeId, setNewTargetTypeId] = useState("");
   const [pendingDelete, setPendingDelete] = useState(false);
+  const [deleteConfirmName, setDeleteConfirmName] = useState("");
 
   const builtinTypes = useMemo(
     () => typeConfigs.filter((type) => type.builtin),
@@ -446,6 +447,28 @@ export function CodexTypeManager({
     (type) =>
       !draft?.relationVocab.some((vocab) => vocab.targetTypeId === type.id)
   );
+  const deleteTargetName = draft ? typeLabel(draft, t) : "";
+  const deleteConfirmed =
+    Boolean(deleteTargetName.trim()) &&
+    deleteConfirmName.trim() === deleteTargetName.trim();
+
+  function confirmDeleteType() {
+    if (!draft || draft.builtin || !deleteConfirmed) return;
+    void removeType(draft.id)
+      .then(() => {
+        setPendingDelete(false);
+        const next = typeConfigs.find((type) => type.id !== draft.id);
+        setSelectedId(next?.id ?? "");
+      })
+      .catch((error) => {
+        setPendingDelete(false);
+        toast.error(
+          error instanceof Error && error.message === "CODEX_TYPE_IN_USE"
+            ? "Codex.type.inUse"
+            : "Codex.type.deleteFailed"
+        );
+      });
+  }
   const selectedIcon =
     TYPE_ICON_OPTIONS.find((option) => option.value === draft?.icon) ??
     TYPE_ICON_OPTIONS[TYPE_ICON_OPTIONS.length - 1];
@@ -883,7 +906,13 @@ export function CodexTypeManager({
         </div>
       </DialogContent>
 
-      <AlertDialog open={pendingDelete} onOpenChange={setPendingDelete}>
+      <AlertDialog
+        open={pendingDelete}
+        onOpenChange={(nextOpen) => {
+          setPendingDelete(nextOpen);
+          if (!nextOpen) setDeleteConfirmName("");
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t("Codex.type.delete")}</AlertDialogTitle>
@@ -891,31 +920,37 @@ export function CodexTypeManager({
               {t("Codex.type.deleteConfirm")}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <div className="flex flex-col gap-3">
+            <label className="flex flex-col gap-1.5">
+              <span className="text-sm font-medium">
+                {t("Codex.type.deleteConfirmHint").replace(
+                  "{name}",
+                  deleteTargetName
+                )}
+              </span>
+              <Input
+                autoFocus
+                value={deleteConfirmName}
+                placeholder={t("Codex.type.deleteConfirmPlaceholder")}
+                onChange={(event) => setDeleteConfirmName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" || event.nativeEvent.isComposing) {
+                    return;
+                  }
+                  event.preventDefault();
+                  confirmDeleteType();
+                }}
+              />
+            </label>
+          </div>
           <AlertDialogFooter>
             <AlertDialogCancel>
               {t("Editor.chapter.cancelRename")}
             </AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => {
-                if (!draft) return;
-                void removeType(draft.id)
-                  .then(() => {
-                    setPendingDelete(false);
-                    const next = typeConfigs.find(
-                      (type) => type.id !== draft.id
-                    );
-                    setSelectedId(next?.id ?? "");
-                  })
-                  .catch((error) => {
-                    setPendingDelete(false);
-                    toast.error(
-                      error instanceof Error &&
-                        error.message === "CODEX_TYPE_IN_USE"
-                        ? "Codex.type.inUse"
-                        : "Codex.type.deleteFailed"
-                    );
-                  });
-              }}
+              className="bg-destructive hover:bg-destructive/90 text-white"
+              disabled={!deleteConfirmed}
+              onClick={confirmDeleteType}
             >
               {t("Codex.delete")}
             </AlertDialogAction>
